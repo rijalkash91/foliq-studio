@@ -1,0 +1,1 @@
+{ "$schema": "../gen/schemas/desktop-schema.json", "identifier": "default", "description": "Foliq Studio main window with no filesystem or network plugins.", "windows": ["main"], "permissions": ["core:default"] }

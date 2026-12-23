@@ -1,0 +1,2940 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { DragEvent, PointerEvent, ReactNode } from "react";
+import {
+  ArrowDownToLine,
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  Copy,
+  Download,
+  FileCheck2,
+  FileImage,
+  FolderOpen,
+  Grid2X2,
+  HardDrive,
+  Images,
+  LayoutTemplate,
+  Leaf,
+  LockKeyhole,
+  Maximize,
+  Moon,
+  Plus,
+  Redo2,
+  RotateCcw,
+  Search,
+  Settings2,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Trash2,
+  Undo2,
+  UnlockKeyhole,
+  Upload,
+  X,
+  Star,
+  Eraser,
+  BookOpen,
+} from "lucide-react";
+import type {
+  Asset,
+  Crop,
+  Finding,
+  Frame,
+  Project,
+  Snapshot,
+  Spread,
+} from "./model.ts";
+import {
+  blankProject,
+  clamp,
+  effectivePpi,
+  fitCrop,
+  makeSpread,
+  preflight,
+  redo,
+  relayout,
+  retouchCsv,
+  revise,
+  uid,
+  undo,
+  zoomCrop,
+} from "./model.ts";
+import {
+  demoProject,
+  download,
+  importImage,
+  loadUrls,
+  parsePortable,
+  portableBlob,
+  readSnapshot,
+  saveSnapshot,
+} from "./storage.ts";
+import { albumZip, renderSpread } from "./export.ts";
+import { usePaperFit } from "./usePaperFit.ts";
+import { fullBleedLayout, layoutPresets } from "./layouts.ts";
+import WorkspacePicker from "./WorkspacePicker.tsx";
+import type { Workspace } from "./WorkspacePicker.tsx";
+
+type View = "editor" | "storyboard" | "preflight" | "retouch";
+type Modal = "new" | "settings" | "layouts" | "export" | "about" | null;
+const emptySnapshot: Snapshot = {
+  project: blankProject(),
+  past: [],
+  future: [],
+};
+const buttonIcon = (
+  icon: ReactNode,
+  label: string,
+  fn: () => void,
+  disabled = false,
+) => (
+  <button
+    className="icon-button"
+    title={label}
+    aria-label={label}
+    onClick={fn}
+    disabled={disabled}
+  >
+    {icon}
+  </button>
+);
+function errorMessage(error: unknown) {
+  return error instanceof Error ? error.message : String(error);
+}
+function CropImage({
+  asset,
+  frame,
+  url,
+}: {
+  asset: Asset;
+  frame: Frame;
+  url: string | undefined;
+}) {
+  const c = frame.crop;
+  return url ? (
+    <img
+      src={url}
+      alt={asset.filename}
+      draggable={false}
+      style={{
+        position: "absolute",
+        maxWidth: "none",
+        width: `${100 / c.width}%`,
+        height: `${100 / c.height}%`,
+        left: `${(-100 * c.x) / c.width}%`,
+        top: `${(-100 * c.y) / c.height}%`,
+      }}
+    />
+  ) : (
+    <div className="missing-image">
+      <CircleAlert size={18} />
+      <span>Original missing</span>
+    </div>
+  );
+}
+function AlbumCanvas({
+  project,
+  spread,
+  urls,
+  selected,
+  interactive = false,
+  guides = false,
+  onSelect,
+  onCrop,
+  onDropAsset,
+  paperSize,
+}: {
+  project: Project;
+  spread: Spread;
+  urls: Record<string, string>;
+  selected?: string;
+  interactive?: boolean;
+  guides?: boolean;
+  onSelect?: (id: string) => void;
+  onCrop?: (id: string, crop: Crop) => void;
+  onDropAsset?: (assetId: string, frameId?: string) => void;
+  paperSize?: { width: number; height: number };
+}) {
+  const drag = useRef<{
+    id: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    crop: Crop;
+  } | null>(null);
+  const [draft, setDraft] = useState<{ id: string; crop: Crop } | null>(null);
+  const pointerDown = (event: PointerEvent<HTMLDivElement>, frame: Frame) => {
+    if (!interactive || event.button !== 0) return;
+    event.stopPropagation();
+    onSelect?.(frame.id);
+    const rect = event.currentTarget.getBoundingClientRect();
+    drag.current = {
+      id: frame.id,
+      x: event.clientX,
+      y: event.clientY,
+      width: rect.width,
+      height: rect.height,
+      crop: frame.crop,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const c = d.crop;
+    setDraft({
+      id: d.id,
+      crop: {
+        ...c,
+        x: clamp(
+          c.x - ((event.clientX - d.x) / d.width) * c.width,
+          0,
+          1 - c.width,
+        ),
+        y: clamp(
+          c.y - ((event.clientY - d.y) / d.height) * c.height,
+          0,
+          1 - c.height,
+        ),
+      },
+    });
+  };
+  const pointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    if (Math.abs(event.clientX - d.x) + Math.abs(event.clientY - d.y) > 3) {
+      const c = d.crop;
+      onCrop?.(d.id, {
+        ...c,
+        x: clamp(
+          c.x - ((event.clientX - d.x) / d.width) * c.width,
+          0,
+          1 - c.width,
+        ),
+        y: clamp(
+          c.y - ((event.clientY - d.y) / d.height) * c.height,
+          0,
+          1 - c.height,
+        ),
+      });
+    }
+    drag.current = null;
+    setDraft(null);
+  };
+  const drop = (event: DragEvent, frameId?: string) => {
+    if (!interactive) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = event.dataTransfer.getData("text/foliq-asset");
+    if (id) onDropAsset?.(id, frameId);
+  };
+  return (
+    <div
+      className={`album-canvas ${interactive ? "interactive" : ""}`}
+      data-testid={paperSize ? "active-paper" : undefined}
+      style={{
+        aspectRatio: `${project.pageWidth * 2}/${project.pageHeight}`,
+        background: spread.background,
+        ...(paperSize
+          ? { width: paperSize.width, height: paperSize.height }
+          : {}),
+      }}
+      onDragOver={(e) => interactive && e.preventDefault()}
+      onDrop={(e) => drop(e)}
+      aria-label={spread.title}
+    >
+      {spread.side !== "spread" && (
+        <div className={`inactive-page ${spread.side}`}>
+          <span>
+            {spread.side === "opening" ? "Inside cover" : "Back cover"}
+            <small>Not exported</small>
+          </span>
+        </div>
+      )}
+      {spread.frames.map((f) => {
+        const a = project.assets.find((a) => a.id === f.assetId);
+        const current = draft?.id === f.id ? { ...f, crop: draft.crop } : f;
+        return (
+          <div
+            key={f.id}
+            className={`photo-frame ${selected === f.id && interactive ? "selected" : ""}`}
+            style={{
+              left: `${f.x * 100}%`,
+              top: `${f.y * 100}%`,
+              width: `${f.width * 100}%`,
+              height: `${f.height * 100}%`,
+            }}
+            tabIndex={interactive ? 0 : undefined}
+            role={interactive ? "button" : undefined}
+            aria-label={a ? `Select ${a.filename}` : "Missing image"}
+            onKeyDown={(e) => {
+              if (interactive && (e.key === "Enter" || e.key === " ")) {
+                e.preventDefault();
+                onSelect?.(f.id);
+              }
+            }}
+            onPointerDown={(e) => pointerDown(e, f)}
+            onPointerMove={pointerMove}
+            onPointerUp={pointerUp}
+            onPointerCancel={() => {
+              drag.current = null;
+              setDraft(null);
+            }}
+            onDragOver={(e) => interactive && e.preventDefault()}
+            onDrop={(e) => drop(e, f.id)}
+          >
+            {a ? (
+              <CropImage asset={a} frame={current} url={urls[a.version]} />
+            ) : (
+              <div className="missing-image">Missing asset</div>
+            )}
+          </div>
+        );
+      })}
+      {!spread.frames.length && interactive && (
+        <div className="canvas-empty">
+          <Images size={30} />
+          <span>Your story starts here</span>
+          <small>Drag a photo onto the spread</small>
+        </div>
+      )}
+      {guides && (
+        <>
+          <div
+            className="safe-guide"
+            style={{
+              inset: `${(project.safeZone / project.pageHeight) * 100}% ${(project.safeZone / (project.pageWidth * 2)) * 100}%`,
+            }}
+          />
+          <div className="fold-guide" />
+          <div className="fold-shadow" />
+        </>
+      )}
+    </div>
+  );
+}
+function ModalShell({
+  title,
+  subtitle,
+  children,
+  onClose,
+  wide = false,
+}: {
+  title: string;
+  subtitle?: string;
+  children: ReactNode;
+  onClose: () => void;
+  wide?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.focus();
+    const handle = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "Tab") {
+        const els = ref.current?.querySelectorAll<HTMLElement>(
+          'button:not(:disabled),input,select,[tabindex="0"]',
+        );
+        if (!els?.length) return;
+        const first = els[0],
+          last = els[els.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener("keydown", handle);
+    return () => {
+      window.removeEventListener("keydown", handle);
+      prev?.focus();
+    };
+  }, [onClose]);
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={ref}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={`modal ${wide ? "wide" : ""}`}
+      >
+        <div className="modal-heading">
+          <div>
+            <h2>{title}</h2>
+            {subtitle && <p>{subtitle}</p>}
+          </div>
+          {buttonIcon(<X size={20} />, "Close dialog", onClose)}
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+export default function App() {
+  const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot),
+    [ready, setReady] = useState(false),
+    [fatal, setFatal] = useState("");
+  const [urls, setUrls] = useState<Record<string, string>>({}),
+    [activeId, setActiveId] = useState(""),
+    [selectedFrame, setSelectedFrame] = useState(""),
+    [selectedAssets, setSelectedAssets] = useState<string[]>([]);
+  const [view, setView] = useState<View>("editor"),
+    [workspace, setWorkspace] = useState<Workspace>(
+      () =>
+        (localStorage.getItem("foliq-workspace") as Workspace) || "essentials",
+    );
+  const [theme, setTheme] = useState(
+      () => localStorage.getItem("foliq-theme") || "light",
+    ),
+    [preview, setPreview] = useState(false),
+    [guides, setGuides] = useState(true),
+    [modal, setModal] = useState<Modal>(null);
+  const [saveState, setSaveState] = useState("Opening local album…"),
+    [toast, setToast] = useState(""),
+    [busy, setBusy] = useState(""),
+    [filter, setFilter] = useState(""),
+    [search, setSearch] = useState("");
+  const [proofPpi, setProofPpi] = useState(100),
+    [includeBleed, setIncludeBleed] = useState(false),
+    [exportScope, setExportScope] = useState<"current" | "all">("all"),
+    [form, setForm] = useState({
+      name: "",
+      client: "",
+      width: 12,
+      height: 12,
+      bleed: 0.125,
+      safeZone: 0.25,
+      targetPpi: 300,
+    });
+  const [savedTemplates, setSavedTemplates] = useState<
+    {
+      name: string;
+      rects: { x: number; y: number; width: number; height: number }[];
+    }[]
+  >(() => {
+    try {
+      return JSON.parse(localStorage.getItem("foliq-templates") || "[]");
+    } catch {
+      return [];
+    }
+  });
+  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [studioInspectorOpen, setStudioInspectorOpen] = useState(true);
+  const [retouchSearch, setRetouchSearch] = useState("");
+  const [storyDensity, setStoryDensity] = useState(3);
+  const [layoutFilter, setLayoutFilter] = useState<
+    "all" | "bleed" | "favourites"
+  >("all");
+  const [pageContext, setPageContext] = useState<{
+    id: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const fileMenu = useRef<HTMLDetailsElement>(null);
+  const paperFit = usePaperFit(
+    (snapshot.project.pageWidth * 2) / snapshot.project.pageHeight,
+  );
+  const filesInput = useRef<HTMLInputElement>(null),
+    portableInput = useRef<HTMLInputElement>(null),
+    replaceInput = useRef<HTMLInputElement>(null),
+    replaceId = useRef("");
+  const pendingBlobs = useRef(new Map<string, Blob>()),
+    latest = useRef(snapshot),
+    boot = useRef(false),
+    savePromise = useRef<Promise<void>>(Promise.resolve()),
+    dragSpread = useRef("");
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  function queueSave(next: Snapshot, files: Map<string, Blob>) {
+    const job = savePromise.current
+      .catch(() => {})
+      .then(() => saveSnapshot(next, files));
+    savePromise.current = job;
+    return job;
+  }
+  const project = snapshot.project,
+    active =
+      project.spreads.find((s) => s.id === activeId) || project.spreads[0];
+  const frame = active?.frames.find((f) => f.id === selectedFrame),
+    asset = project.assets.find((a) => a.id === frame?.assetId);
+  const findings = preflight(project, new Set(Object.keys(urls))),
+    errors = findings.filter((f) => f.level === "error"),
+    warnings = findings.filter((f) => f.level === "warning");
+  const findingGroups = Array.from(
+    findings.reduce((groups, f) => {
+      const reason = f.id.startsWith("ppi-")
+        ? "ppi"
+        : f.id.startsWith("review-")
+          ? "review"
+          : f.id.startsWith("missing-")
+            ? "missing"
+            : f.id.startsWith("fold-")
+              ? "fold"
+              : f.id.startsWith("empty-")
+                ? "empty"
+                : f.id;
+      const group = groups.get(reason) || [];
+      group.push(f);
+      groups.set(reason, group);
+      return groups;
+    }, new Map<string, Finding[]>()),
+  );
+  const used = new Set(
+    project.spreads.flatMap((s) => s.frames.map((f) => f.assetId)),
+  );
+  const notify = (message: string) => setToast(message);
+  function change(next: Project) {
+    const result = revise(latest.current, next);
+    latest.current = result;
+    setSaveState("Saving changes…");
+    setSnapshot(result);
+  }
+  function changeSpread(next: Spread) {
+    change({
+      ...project,
+      spreads: project.spreads.map((s) => (s.id === next.id ? next : s)),
+    });
+  }
+  function updateCrop(id: string, crop: Crop) {
+    if (active)
+      changeSpread({
+        ...active,
+        frames: active.frames.map((f) => (f.id === id ? { ...f, crop } : f)),
+      });
+  }
+  function navigate(id: string) {
+    setActiveId(id);
+    setSelectedFrame("");
+  }
+  function performUndo() {
+    const next = undo(latest.current);
+    if (next === latest.current) return;
+    latest.current = next;
+    setSaveState("Saving changes…");
+    setSnapshot(next);
+  }
+  function performRedo() {
+    const next = redo(latest.current);
+    if (next === latest.current) return;
+    latest.current = next;
+    setSaveState("Saving changes…");
+    setSnapshot(next);
+  }
+  const closeModal = useCallback(() => setModal(null), []);
+  useEffect(() => {
+    if (boot.current) return;
+    boot.current = true;
+    (async () => {
+      try {
+        const stored = await readSnapshot(),
+          p = stored ? null : await demoProject();
+        const next = stored || { project: p!, past: [], future: [] };
+        const loaded = await loadUrls(next);
+        latest.current = next;
+        setSnapshot(next);
+        setUrls(loaded);
+        setActiveId(
+          next.project.spreads[1]?.id || next.project.spreads[0]?.id || "",
+        );
+        setReady(true);
+        setSaveState(
+          stored ? "Recovered from this device" : "Saved on this device",
+        );
+      } catch (error) {
+        setFatal(errorMessage(error));
+      }
+    })();
+  }, []);
+  useEffect(() => {
+    const close = (e: globalThis.PointerEvent) => {
+      if (fileMenu.current && !fileMenu.current.contains(e.target as Node))
+        fileMenu.current.removeAttribute("open");
+    };
+    window.addEventListener("pointerdown", close);
+    return () => window.removeEventListener("pointerdown", close);
+  }, []);
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("foliq-theme", theme);
+  }, [theme]);
+  useEffect(() => {
+    localStorage.setItem("foliq-workspace", workspace);
+  }, [workspace]);
+  useEffect(() => {
+    if (!ready) return;
+    setSaveState("Saving changes…");
+    const timer = setTimeout(() => {
+      saveTimer.current = undefined;
+      const files = new Map(pendingBlobs.current);
+      queueSave(snapshot, files)
+        .then(() => {
+          for (const [key, value] of files)
+            if (pendingBlobs.current.get(key) === value)
+              pendingBlobs.current.delete(key);
+          if (latest.current === snapshot) setSaveState("All changes saved");
+        })
+        .catch((error) => {
+          setSaveState("Save failed · download a backup");
+          notify(errorMessage(error));
+        });
+    }, 600);
+    saveTimer.current = timer;
+    return () => clearTimeout(timer);
+  }, [snapshot, ready]);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 5500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  useEffect(() => {
+    const onBefore = (e: BeforeUnloadEvent) => {
+      if (
+        saveState === "Saving changes…" ||
+        saveState.startsWith("Save failed")
+      ) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBefore);
+    return () => window.removeEventListener("beforeunload", onBefore);
+  }, [saveState]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (
+        modal ||
+        pageContext ||
+        busy ||
+        target.closest(
+          'input,textarea,select,[contenteditable="true"],[role="dialog"],[role="menu"],summary',
+        )
+      )
+        return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (!preview) {
+          e.shiftKey ? performRedo() : performUndo();
+        }
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        void backup();
+        return;
+      }
+      if (view !== "editor") return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        const i = project.spreads.findIndex((s) => s.id === active?.id);
+        const next =
+          project.spreads[
+            clamp(
+              i + (e.key === "ArrowRight" ? 1 : -1),
+              0,
+              project.spreads.length - 1,
+            )
+          ];
+        if (next) navigate(next.id);
+      }
+      if (
+        !preview &&
+        active &&
+        (e.key === "ArrowUp" || e.key === "ArrowDown")
+      ) {
+        e.preventDefault();
+        changeLayout(e.key === "ArrowDown" ? 1 : -1);
+      }
+      if (
+        e.key === "Tab" &&
+        (target.closest(".canvas-stage") || target === document.body)
+      ) {
+        e.preventDefault();
+        setWorkspace(workspace === "focus" ? "essentials" : "focus");
+      }
+      if (e.key === "Escape") {
+        setSelectedFrame("");
+        setPreview(false);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  });
+  async function importFiles(files: FileList | null, replace = false) {
+    if (!files?.length) return;
+    setBusy(replace ? "Refreshing original…" : "Importing photos…");
+    const imported: Awaited<ReturnType<typeof importImage>>[] = [],
+      failed: string[] = [];
+    for (let i = 0; i < (replace ? 1 : files.length); i++) {
+      try {
+        imported.push(await importImage(files[i]));
+        setBusy(`Importing ${i + 1} of ${files.length}…`);
+      } catch (error) {
+        failed.push(errorMessage(error));
+      }
+    }
+    if (imported.length) {
+      const urlChanges: Record<string, string> = {};
+      for (const item of imported) {
+        pendingBlobs.current.set(item.asset.version, item.blob);
+        urlChanges[item.asset.version] = item.url;
+      }
+      setUrls((prev) => ({ ...prev, ...urlChanges }));
+      const current = latest.current.project;
+      if (replace) {
+        const original = current.assets.find((a) => a.id === replaceId.current),
+          item = imported[0];
+        if (original) {
+          const changed =
+            Math.abs(
+              original.width / original.height -
+                item.asset.width / item.asset.height,
+            ) > 0.001;
+          const updated = { ...item.asset, id: original.id, review: changed };
+          let next = {
+            ...current,
+            assets: current.assets.map((a) =>
+              a.id === original.id ? updated : a,
+            ),
+          };
+          if (changed)
+            next = {
+              ...next,
+              spreads: next.spreads.map((s) => ({
+                ...s,
+                frames: s.frames.map((f) =>
+                  f.assetId === original.id
+                    ? { ...f, crop: fitCrop(updated, f, next) }
+                    : f,
+                ),
+              })),
+            };
+          change(next);
+          notify(
+            changed
+              ? "Proportions changed. Review every affected crop in Preflight."
+              : "Original refreshed. All existing crops preserved.",
+          );
+        }
+      } else {
+        change({
+          ...current,
+          assets: [...current.assets, ...imported.map((i) => i.asset)],
+        });
+        setSelectedAssets(imported.map((i) => i.asset.id));
+        notify(
+          `${imported.length} photos imported${failed.length ? `; ${failed.length} failed` : ""}.`,
+        );
+      }
+    }
+    if (failed.length) notify(failed.slice(0, 2).join(" "));
+    setBusy("");
+    if (filesInput.current) filesInput.current.value = "";
+    if (replaceInput.current) replaceInput.current.value = "";
+  }
+  async function openPortable(file: File | undefined) {
+    if (!file) return;
+    setBusy("Opening portable album…");
+    try {
+      const parsed = await parsePortable(file);
+      const next = { project: parsed.project, past: [], future: [] };
+      clearTimeout(saveTimer.current);
+      await queueSave(next, parsed.blobs);
+      pendingBlobs.current.clear();
+      latest.current = next;
+      setSnapshot(next);
+      setUrls((prev) => ({ ...prev, ...parsed.urls }));
+      navigate(parsed.project.spreads[0]?.id || "");
+      setView("editor");
+      notify("Portable album opened. The source file was not modified.");
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+      if (portableInput.current) portableInput.current.value = "";
+    }
+  }
+  async function backup() {
+    setBusy("Preparing portable backup…");
+    try {
+      await savePromise.current.catch(() => {});
+      download(
+        await portableBlob(
+          latest.current.project,
+          new Map(pendingBlobs.current),
+        ),
+        `${project.name.replace(/[^a-z0-9 -]/gi, "") || "album"}.foliq`,
+      );
+      notify("Portable backup downloaded, including originals.");
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+    }
+  }
+  function changeLayout(delta: number) {
+    if (!active || active.locked || preview) return;
+    if (!layoutOptions.length) return;
+    const index = layoutOptions.findIndex(
+      (option) => option.key === geometryKey(active),
+    );
+    changeSpread(
+      layoutOptions[
+        (Math.max(index, 0) + delta + layoutOptions.length) %
+          layoutOptions.length
+      ].spread,
+    );
+  }
+  function dropAsset(assetId: string, frameId?: string) {
+    if (!active || active.locked || preview) return;
+    const a = project.assets.find((a) => a.id === assetId);
+    if (!a) return;
+    if (frameId) {
+      changeSpread({
+        ...active,
+        frames: active.frames.map((f) =>
+          f.id === frameId
+            ? { ...f, assetId, crop: fitCrop(a, f, project) }
+            : f,
+        ),
+      });
+      return;
+    }
+    addPhotos([assetId]);
+  }
+  function addPhotos(ids: string[]) {
+    if (!active || active.locked || preview) return;
+    const room = 8 - active.frames.length;
+    const add = ids
+      .slice(0, room)
+      .map((id) => project.assets.find((a) => a.id === id))
+      .filter((a): a is Asset => !!a);
+    if (!add.length) {
+      notify("A spread supports up to 8 photos.");
+      return;
+    }
+    const next = {
+      ...active,
+      frames: [
+        ...active.frames,
+        ...add.map((a) => ({
+          id: uid(),
+          assetId: a.id,
+          x: 0,
+          y: 0,
+          width: 1,
+          height: 1,
+          crop: { x: 0, y: 0, width: 1, height: 1 },
+        })),
+      ],
+    };
+    changeSpread(relayout(next, project, active.layout));
+    setSelectedAssets([]);
+  }
+  function addSpread() {
+    const assets = selectedAssets
+      .map((id) => project.assets.find((a) => a.id === id))
+      .filter((a): a is Asset => !!a);
+    const next = makeSpread(
+      assets,
+      project,
+      `Untitled moment ${project.spreads.length + 1}`,
+    );
+    change({ ...project, spreads: [...project.spreads, next] });
+    navigate(next.id);
+    setSelectedAssets([]);
+    setView("editor");
+  }
+  function autoDesign() {
+    if (!project.assets.length) {
+      filesInput.current?.click();
+      return;
+    }
+    const available = project.assets.filter((a) =>
+      selectedAssets.length ? selectedAssets.includes(a.id) : !used.has(a.id),
+    );
+    if (!available.length) {
+      notify("All photos are placed. Select photos to design more spreads.");
+      return;
+    }
+    const added: Spread[] = [];
+    for (let i = 0; i < available.length; i += 3)
+      added.push(
+        makeSpread(
+          available.slice(i, i + 3),
+          project,
+          `A moment to keep ${project.spreads.length + added.length + 1}`,
+        ),
+      );
+    change({ ...project, spreads: [...project.spreads, ...added] });
+    navigate(added[0].id);
+    setSelectedAssets([]);
+    notify(`${added.length} new spreads created. Existing spreads preserved.`);
+  }
+  function openForm(kind: "new" | "settings") {
+    setForm({
+      name: kind === "new" ? "Untitled album" : project.name,
+      client: kind === "new" ? "" : project.client,
+      width: project.pageWidth,
+      height: project.pageHeight,
+      bleed: project.bleed,
+      safeZone: project.safeZone,
+      targetPpi: project.targetPpi,
+    });
+    setModal(kind);
+  }
+  function saveForm() {
+    if (
+      !form.name.trim() ||
+      form.width < 1 ||
+      form.width > 30 ||
+      form.height < 1 ||
+      form.height > 30
+    )
+      return;
+    if (modal === "new") {
+      const p = blankProject(
+        form.name.trim(),
+        form.client,
+        form.width,
+        form.height,
+      );
+      p.bleed = form.bleed;
+      p.safeZone = form.safeZone;
+      p.targetPpi = form.targetPpi;
+      change(p);
+      setActiveId("");
+      setSelectedAssets([]);
+      setSelectedFrame("");
+      setView("editor");
+    } else {
+      let next = {
+        ...project,
+        name: form.name.trim(),
+        client: form.client,
+        pageWidth: form.width,
+        pageHeight: form.height,
+        bleed: form.bleed,
+        safeZone: form.safeZone,
+        targetPpi: form.targetPpi,
+      };
+      if (
+        form.width !== project.pageWidth ||
+        form.height !== project.pageHeight
+      )
+        next = {
+          ...next,
+          spreads: next.spreads.map((s) => ({
+            ...s,
+            frames: s.frames.map((f) => {
+              const a = next.assets.find((a) => a.id === f.assetId);
+              return a ? { ...f, crop: fitCrop(a, f, next) } : f;
+            }),
+          })),
+        };
+      change(next);
+    }
+    closeModal();
+  }
+  async function exportProof() {
+    if (errors.length) return;
+    setBusy("Preparing screen proof…");
+    try {
+      await queueSave(latest.current, new Map(pendingBlobs.current));
+      const p = latest.current.project;
+      const blob =
+        exportScope === "current" && active
+          ? await renderSpread(p, active, urls, proofPpi, includeBleed)
+          : await albumZip(p, urls, proofPpi, setBusy, includeBleed);
+      download(
+        blob,
+        `Foliq-${p.name.replace(/[^a-z0-9 -]/gi, "")}-R${p.revision}-proof.${exportScope === "current" ? "jpg" : "zip"}`,
+      );
+      notify(`Revision ${p.revision} screen proof exported.`);
+      setModal(null);
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+    }
+  }
+  function gotoFinding(f: Finding) {
+    if (f.spreadId) {
+      navigate(f.spreadId);
+      setSelectedFrame(f.frameId || "");
+      setView("editor");
+    }
+  }
+  function saveTemplate() {
+    if (!active?.frames.length) return;
+    const next = [
+      ...savedTemplates,
+      {
+        name: `My layout ${savedTemplates.length + 1}`,
+        rects: active.frames.map(({ x, y, width, height }) => ({
+          x,
+          y,
+          width,
+          height,
+        })),
+      },
+    ];
+    setSavedTemplates(next);
+    localStorage.setItem("foliq-templates", JSON.stringify(next));
+    notify("Layout saved to your templates on this device.");
+  }
+  async function copyNames() {
+    const names = [
+      ...new Set(
+        project.assets.filter((a) => used.has(a.id)).map((a) => a.filename),
+      ),
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(names);
+      notify("Unique filenames copied.");
+    } catch {
+      download(
+        new Blob([names], { type: "text/plain" }),
+        "foliq-used-filenames.txt",
+      );
+    }
+  }
+  const geometryKey = (spread: Spread) =>
+    JSON.stringify(
+      spread.frames.map(({ x, y, width, height }) => ({ x, y, width, height })),
+    );
+  const optionsByGeometry = new Map<
+    string,
+    {
+      index: number;
+      name: string;
+      edgeToEdge: boolean;
+      spread: Spread;
+      key: string;
+    }
+  >();
+  if (active?.frames.length) {
+    layoutPresets.forEach((preset, index) => {
+      const spread = relayout(active, project, index);
+      const key = geometryKey(spread);
+      const previous = optionsByGeometry.get(key);
+      if (!previous || (preset.edgeToEdge && !previous.edgeToEdge)) {
+        optionsByGeometry.set(key, { ...preset, index, spread, key });
+      }
+    });
+  }
+  const layoutOptions = [...optionsByGeometry.values()];
+  const activeGeometry = active ? geometryKey(active) : "";
+  const favouriteKeys = new Set(
+    savedTemplates.map((t) => JSON.stringify(t.rects)),
+  );
+  const favourite = favouriteKeys.has(activeGeometry);
+  const visibleLayouts = layoutOptions.filter((item) => {
+    if (layoutFilter === "bleed") return item.edgeToEdge;
+    if (layoutFilter === "favourites") return favouriteKeys.has(item.key);
+    return true;
+  });
+  const quickLayouts = layoutOptions.slice(0, 5);
+  const fullBleed = layoutOptions.find(
+    (item) => item.index === fullBleedLayout,
+  );
+  if (fullBleed && !quickLayouts.includes(fullBleed))
+    quickLayouts.push(fullBleed);
+  else if (layoutOptions.length > 5) quickLayouts.push(layoutOptions[5]);
+  function templateFits(rects: { x: number; width: number }[]) {
+    if (!active || rects.length !== active.frames.length) return false;
+    return rects.every((rect) => {
+      const right = rect.x + rect.width;
+      if (active.side === "opening") return rect.x >= 0.5;
+      if (active.side === "closing") return right <= 0.500001;
+      return project.fold === "across" || rect.x >= 0.5 || right <= 0.500001;
+    });
+  }
+  function toggleFavourite() {
+    if (!active) return;
+    if (favourite) {
+      const next = savedTemplates.filter(
+        (t) => JSON.stringify(t.rects) !== geometryKey(active),
+      );
+      setSavedTemplates(next);
+      localStorage.setItem("foliq-templates", JSON.stringify(next));
+      notify("Layout removed from favourites.");
+    } else saveTemplate();
+  }
+  function moveSpread(delta: number) {
+    const index = project.spreads.findIndex((s) => s.id === active?.id);
+    const next = project.spreads[index + delta];
+    if (next) navigate(next.id);
+  }
+  function showPageContext(id: string, x: number, y: number) {
+    const i = project.spreads.findIndex((s) => s.id === id);
+    if (i !== 0 && i !== project.spreads.length - 1) return;
+    setPageContext({
+      id,
+      x: Math.min(x, window.innerWidth - 235),
+      y: Math.min(y, window.innerHeight - 170),
+    });
+  }
+  function setPageSide(side: Spread["side"]) {
+    const spread = project.spreads.find((s) => s.id === pageContext?.id);
+    if (spread && !spread.locked && !preview)
+      change({
+        ...project,
+        spreads: project.spreads.map((s) =>
+          s.id === spread.id ? relayout({ ...s, side }, project, s.layout) : s,
+        ),
+      });
+    setPageContext(null);
+  }
+  useEffect(() => {
+    document
+      .querySelector(".spread-thumb.active")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active?.id, workspace]);
+  const layoutDock = (
+    <div className="dock-row">
+      <div
+        className="layout-bar"
+        data-testid="layout-dock"
+        role="group"
+        aria-label="Layout controls"
+      >
+        <div className="layout-stepper">
+          <button
+            onClick={() => changeLayout(-1)}
+            disabled={!active?.frames.length || active.locked || preview}
+            aria-label="Previous layout · ↑"
+            title="Previous layout · ↑"
+          >
+            <ChevronLeft size={17} /> Layout
+          </button>
+          <span>
+            {active?.frames.length
+              ? `${layoutOptions.findIndex((item) => item.key === activeGeometry) + 1 || "Custom"} / ${layoutOptions.length}`
+              : "—"}
+          </span>
+          <button
+            onClick={() => changeLayout(1)}
+            disabled={!active?.frames.length || active.locked || preview}
+            aria-label="Next layout · ↓"
+            title="Next layout · ↓"
+          >
+            Layout <ChevronRight size={17} />
+          </button>
+        </div>
+        <span className="dock-divider" />
+        <button
+          className="toolbar-text"
+          onClick={() => setModal("layouts")}
+          disabled={!active?.frames.length || active.locked || preview}
+        >
+          <Grid2X2 size={16} />
+          <span>All layouts</span>
+        </button>
+        <button
+          className={`icon-button favourite-button ${favourite ? "active" : ""}`}
+          aria-label={favourite ? "Remove favourite layout" : "Save template"}
+          title={favourite ? "Remove favourite layout" : "Save template"}
+          aria-pressed={favourite}
+          onClick={toggleFavourite}
+          disabled={!active?.frames.length || preview}
+        >
+          <Star size={18} fill={favourite ? "currentColor" : "none"} />
+        </button>
+        <span className="dock-divider" />
+        <button
+          className="toolbar-text"
+          onClick={() => {
+            if (active) {
+              changeSpread({ ...active, frames: [] });
+              setSelectedFrame("");
+            }
+          }}
+          disabled={!active?.frames.length || active.locked || preview}
+        >
+          <Eraser size={17} />
+          <span>Clear</span>
+        </button>
+      </div>
+    </div>
+  );
+  const filteredAssets = project.assets.filter(
+    (a) =>
+      (filter !== "unused" || !used.has(a.id)) &&
+      a.filename.toLowerCase().includes(search.toLowerCase()),
+  );
+  const assetPanel = (
+    <section
+      className={`asset-panel ${workspace === "studio" ? "horizontal" : ""}`}
+      aria-label="Photo library"
+    >
+      <div className="panel-title">
+        <span>
+          Photos <small>{project.assets.length}</small>
+        </span>
+        <button
+          className="tray-import"
+          onClick={() => filesInput.current?.click()}
+          disabled={!!busy}
+        >
+          <Plus size={15} /> Import
+        </button>
+        {workspace === "studio" && (
+          <>
+            <label className="tray-filter">
+              <select
+                aria-label="Photo filter"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+              >
+                <option value="">All photos</option>
+                <option value="unused">
+                  Unused ({project.assets.length - used.size})
+                </option>
+              </select>
+            </label>
+            <div className="tray-search">
+              <Search size={15} />
+              <input
+                aria-label="Search photos"
+                placeholder="Search photos"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+          </>
+        )}
+      </div>
+      <div className="library-search" hidden={workspace === "studio"}>
+        <Search size={15} />
+        <input
+          aria-label="Search photos"
+          placeholder="Find a photo…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      <div className="library-tabs" hidden={workspace === "studio"}>
+        <button
+          className={!filter ? "active" : ""}
+          onClick={() => setFilter("")}
+        >
+          All photos
+        </button>
+        <button
+          className={filter === "unused" ? "active" : ""}
+          onClick={() => setFilter("unused")}
+        >
+          Unused <span>{project.assets.length - used.size}</span>
+        </button>
+      </div>
+      <div className="photo-grid">
+        {filteredAssets.map((a, i) => (
+          <button
+            key={a.id}
+            draggable={!preview}
+            onDragStart={(e) =>
+              e.dataTransfer.setData("text/foliq-asset", a.id)
+            }
+            className={`asset-tile ${selectedAssets.includes(a.id) ? "chosen" : ""}`}
+            title={`${a.filename} · ${a.width} × ${a.height}\nDrag to a frame, or double-click to add`}
+            onClick={() =>
+              setSelectedAssets((prev) =>
+                prev.includes(a.id)
+                  ? prev.filter((id) => id !== a.id)
+                  : [...prev, a.id],
+              )
+            }
+            onDoubleClick={() => addPhotos([a.id])}
+          >
+            <div className="asset-image">
+              <img src={urls[a.version]} alt={a.filename} loading="lazy" />
+              {used.has(a.id) && (
+                <span className="used-badge">
+                  <Check size={10} />
+                </span>
+              )}
+              {selectedAssets.includes(a.id) && (
+                <span className="select-badge">
+                  <Check size={11} />
+                </span>
+              )}
+            </div>
+            <span>{a.filename}</span>
+            <small>
+              {i + 1 < 10 ? "0" : ""}
+              {i + 1}
+            </small>
+          </button>
+        ))}
+        {!filteredAssets.length && (
+          <div className="library-empty">
+            <Images size={25} />
+            <p>
+              {project.assets.length
+                ? "No matching photos"
+                : "Make room for memories."}
+            </p>
+            <button
+              className="text-button"
+              onClick={() => filesInput.current?.click()}
+            >
+              Import photos
+            </button>
+          </div>
+        )}
+      </div>
+      <button
+        className="library-import button"
+        onClick={() => filesInput.current?.click()}
+        disabled={!!busy}
+      >
+        <Plus size={17} /> Import photos
+      </button>
+      <div className="library-footer">
+        {selectedAssets.length ? (
+          <>
+            <span>{selectedAssets.length} selected</span>
+            <button
+              onClick={() => addPhotos(selectedAssets)}
+              disabled={!active || active.locked || preview}
+              className="text-button"
+            >
+              Add to spread <Plus size={13} />
+            </button>
+          </>
+        ) : (
+          <>
+            <span>
+              <HardDrive size={12} /> Stored locally
+            </span>
+            <span>Drag to place</span>
+          </>
+        )}
+      </div>
+    </section>
+  );
+  if (fatal)
+    return (
+      <div className="boot-screen">
+        <Leaf size={38} />
+        <h1>We couldn’t open the local album.</h1>
+        <p>{fatal}</p>
+        <p>
+          Your stored data has been kept. Try reopening in the same browser.
+        </p>
+      </div>
+    );
+  if (!ready)
+    return (
+      <div className="boot-screen">
+        <Leaf size={38} />
+        <h1>Foliq Studio</h1>
+        <p>Opening your local workspace…</p>
+      </div>
+    );
+  return (
+    <div
+      className={`app workspace-${workspace} ${preview ? "is-preview" : ""} ${workspace === "studio" && !studioInspectorOpen ? "inspector-collapsed" : ""}`}
+    >
+      <input
+        ref={filesInput}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        multiple
+        hidden
+        onChange={(e) => void importFiles(e.target.files)}
+      />
+      <input
+        ref={portableInput}
+        type="file"
+        accept=".foliq,.json"
+        hidden
+        onChange={(e) => void openPortable(e.target.files?.[0])}
+      />
+      <input
+        ref={replaceInput}
+        type="file"
+        accept="image/jpeg,image/png,image/webp"
+        hidden
+        onChange={(e) => void importFiles(e.target.files, true)}
+      />
+      <aside className="sidebar" aria-label="Studio navigation">
+        <a
+          href="#"
+          className="rail-brand"
+          aria-label="Foliq Studio"
+          onClick={(e) => {
+            e.preventDefault();
+            setView("editor");
+          }}
+        >
+          <Leaf size={29} />
+        </a>
+        <nav>
+          {(
+            [
+              {
+                key: "editor",
+                label: "Editor",
+                name: "Album editor",
+                icon: <Images size={22} />,
+              },
+              {
+                key: "storyboard",
+                label: "Spreads",
+                name: "Storyboard",
+                icon: <BookOpen size={22} />,
+              },
+              {
+                key: "preflight",
+                label: "Preflight",
+                name: "Preflight",
+                icon: <ShieldCheck size={22} />,
+              },
+              {
+                key: "retouch",
+                label: "Retouch",
+                name: "Retouch list",
+                icon: <FileImage size={22} />,
+              },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
+              aria-label={item.name}
+              title={item.name}
+              aria-current={view === item.key ? "page" : undefined}
+              className={view === item.key ? "active" : ""}
+              onClick={() => {
+                setView(item.key);
+                setPreview(false);
+              }}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              {item.key === "preflight" && warnings.length > 0 && (
+                <small className="nav-count">{warnings.length}</small>
+              )}
+            </button>
+          ))}
+          <button
+            title="Layout browser"
+            aria-label="Layout browser"
+            disabled={!active?.frames.length || preview || active.locked}
+            onClick={() => setModal("layouts")}
+          >
+            <Grid2X2 size={22} />
+            <span>Layouts</span>
+          </button>
+        </nav>
+        <div className="rail-bottom">
+          <button
+            title="Album settings"
+            aria-label="Album settings"
+            disabled={preview}
+            onClick={() => openForm("settings")}
+          >
+            <Settings2 size={22} />
+            <span>Settings</span>
+          </button>
+          <button
+            title="Help and local storage"
+            aria-label="Help and local storage"
+            onClick={() => setModal("about")}
+          >
+            <HardDrive size={20} />
+            <span>Help</span>
+          </button>
+        </div>
+      </aside>
+      <main className="main">
+        <header className="app-header">
+          <div className="header-project">
+            <strong className="header-brand">Foliq</strong>
+            <details
+              className="project-file-menu"
+              ref={fileMenu}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  fileMenu.current?.removeAttribute("open");
+                }
+              }}
+            >
+              <summary aria-label="Project menu" title="Project menu">
+                <h1>{project.name}</h1>
+                <ChevronDown size={14} />
+              </summary>
+              <div
+                className="project-menu"
+                role="menu"
+                onClick={() => fileMenu.current?.removeAttribute("open")}
+              >
+                <button role="menuitem" onClick={() => openForm("new")}>
+                  <Plus size={16} />
+                  New album
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => portableInput.current?.click()}
+                  disabled={!!busy}
+                >
+                  <FolderOpen size={16} />
+                  Open portable project
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={() => void backup()}
+                  disabled={!!busy}
+                >
+                  <ArrowDownToLine size={16} />
+                  Download backup
+                </button>
+                <button
+                  role="menuitem"
+                  disabled={preview}
+                  onClick={() => openForm("settings")}
+                >
+                  <Settings2 size={16} />
+                  Album settings
+                </button>
+                <button
+                  role="menuitem"
+                  onClick={autoDesign}
+                  disabled={preview || !!busy}
+                >
+                  <Sparkles size={16} />
+                  Auto design
+                </button>
+                <button role="menuitem" onClick={() => setModal("about")}>
+                  <HardDrive size={16} />
+                  Help and storage
+                </button>
+              </div>
+            </details>
+            <div className="save-status" title={`${saveState} · Offline ready`}>
+              <CheckCheck size={13} />
+              <span>{saveState}</span>
+            </div>
+          </div>
+          <div className="mode-tabs header-modes" aria-label="View">
+            <button
+              className={view === "editor" && !preview ? "active" : ""}
+              onClick={() => {
+                setView("editor");
+                setPreview(false);
+              }}
+              aria-label="Design"
+            >
+              <LayoutTemplate size={15} />
+              Editor
+            </button>
+            <button
+              className={view === "storyboard" ? "active" : ""}
+              onClick={() => {
+                setView("storyboard");
+                setPreview(false);
+              }}
+            >
+              <Grid2X2 size={15} />
+              Storyboard
+            </button>
+            <button
+              className={preview ? "active" : ""}
+              onClick={() => {
+                setView("editor");
+                setPreview(true);
+              }}
+            >
+              <FileImage size={15} />
+              Preview
+            </button>
+          </div>
+          <div className="header-tools">
+            {buttonIcon(
+              <Undo2 size={18} />,
+              "Undo · ⌘Z",
+              performUndo,
+              !snapshot.past.length || preview,
+            )}
+            {buttonIcon(
+              <Redo2 size={18} />,
+              "Redo · ⇧⌘Z",
+              performRedo,
+              !snapshot.future.length || preview,
+            )}
+            <span className="header-divider" />
+            {buttonIcon(
+              theme === "light" ? <Moon size={19} /> : <Sun size={19} />,
+              theme === "light"
+                ? "Switch to dark theme"
+                : "Switch to light theme",
+              () => setTheme(theme === "light" ? "dark" : "light"),
+            )}
+            <WorkspacePicker value={workspace} onChange={setWorkspace} />
+            <button
+              className="button primary header-export"
+              onClick={() => setModal("export")}
+              disabled={!!busy || !active}
+            >
+              <Upload size={16} />
+              <span>Export proof</span>
+              <ChevronDown size={12} />
+            </button>
+          </div>
+        </header>
+        {view === "editor" && (
+          <>
+            <div className="editor-body">
+              {assetPanel}
+              <div className="canvas-column">
+                <div className="canvas-stage" tabIndex={0}>
+                  <div className="canvas-caption">
+                    <div className="spread-navigation">
+                      {buttonIcon(
+                        <ChevronLeft size={18} />,
+                        "Previous spread",
+                        () => moveSpread(-1),
+                        !active || project.spreads[0]?.id === active.id,
+                      )}
+                      <strong>
+                        Spread{" "}
+                        {String(
+                          project.spreads.findIndex(
+                            (s) => s.id === active?.id,
+                          ) + 1,
+                        ).padStart(2, "0")}{" "}
+                        / {project.spreads.length}
+                      </strong>
+                      {buttonIcon(
+                        <ChevronRight size={18} />,
+                        "Next spread",
+                        () => moveSpread(1),
+                        !active || project.spreads.at(-1)?.id === active.id,
+                      )}
+                    </div>
+                    <div className="stage-tools">
+                      <button
+                        className="stage-size"
+                        disabled={preview}
+                        onClick={() => openForm("settings")}
+                      >
+                        {project.pageWidth} × {project.pageHeight} in{" "}
+                        <ChevronDown size={12} />
+                      </button>
+                      <span className="stage-divider" />
+                      <span className="fit-label">Fit</span>
+                      <button
+                        className={`guide-toggle ${guides && !preview ? "active" : ""}`}
+                        onClick={() => setGuides(!guides)}
+                        disabled={preview}
+                        aria-pressed={guides && !preview}
+                      >
+                        <Grid2X2 size={14} />
+                        <span>
+                          {guides && !preview ? "Guides on" : "Guides off"}
+                        </span>
+                      </button>
+                      {buttonIcon(
+                        <Settings2 size={16} />,
+                        (
+                          workspace === "studio"
+                            ? studioInspectorOpen
+                            : inspectorOpen
+                        )
+                          ? "Close inspector"
+                          : "Open inspector",
+                        () =>
+                          workspace === "studio"
+                            ? setStudioInspectorOpen(!studioInspectorOpen)
+                            : setInspectorOpen(!inspectorOpen),
+                        workspace === "focus" || preview,
+                      )}
+                      {buttonIcon(
+                        <Maximize size={17} />,
+                        "Toggle focus workspace",
+                        () =>
+                          setWorkspace(
+                            workspace === "focus" ? "essentials" : "focus",
+                          ),
+                      )}
+                    </div>
+                  </div>
+                  <div
+                    className="canvas-wrap"
+                    ref={paperFit.ref}
+                    onContextMenu={(e) => {
+                      if (active) {
+                        e.preventDefault();
+                        showPageContext(active.id, e.clientX, e.clientY);
+                      }
+                    }}
+                  >
+                    {active ? (
+                      <AlbumCanvas
+                        project={project}
+                        spread={active}
+                        urls={urls}
+                        selected={selectedFrame}
+                        interactive={!preview && !active.locked}
+                        guides={guides && !preview}
+                        onSelect={(id) => {
+                          setSelectedFrame(id);
+                          if (workspace === "studio")
+                            setStudioInspectorOpen(true);
+                        }}
+                        onCrop={updateCrop}
+                        onDropAsset={dropAsset}
+                        paperSize={paperFit.size}
+                      />
+                    ) : (
+                      <div className="first-spread">
+                        <Images size={38} />
+                        <h2>Every album starts with a moment.</h2>
+                        <p>
+                          Import your photos, then create your first spread.
+                        </p>
+                        <button className="button primary" onClick={addSpread}>
+                          <Plus size={16} /> Create a spread
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {workspace === "focus" && (
+                    <>
+                      <button
+                        className="focus-arrow previous"
+                        aria-label="Previous spread in focus"
+                        onClick={() => moveSpread(-1)}
+                        disabled={
+                          !active || project.spreads[0]?.id === active.id
+                        }
+                      >
+                        <ChevronLeft size={26} />
+                      </button>
+                      <button
+                        className="focus-arrow next"
+                        aria-label="Next spread in focus"
+                        onClick={() => moveSpread(1)}
+                        disabled={
+                          !active || project.spreads.at(-1)?.id === active.id
+                        }
+                      >
+                        <ChevronRight size={26} />
+                      </button>
+                    </>
+                  )}
+                  {layoutDock}
+                  {workspace === "focus" && (
+                    <div className="focus-pagination" aria-label="Spreads">
+                      {project.spreads.map((s, i) => (
+                        <button
+                          key={s.id}
+                          aria-label={`Go to spread ${i + 1}`}
+                          aria-current={
+                            active?.id === s.id ? "true" : undefined
+                          }
+                          title={s.title}
+                          onClick={() => navigate(s.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <aside
+                className={`inspector ${workspace === "essentials" && (frame || inspectorOpen) ? "contextual open" : ""} ${inspectorOpen ? "requested" : ""}`}
+                aria-label="Inspector"
+                hidden={
+                  workspace === "focus" ||
+                  preview ||
+                  (workspace === "essentials" && !frame && !inspectorOpen) ||
+                  (workspace === "studio" && !studioInspectorOpen)
+                }
+              >
+                <div className="panel-title">
+                  <span>
+                    {frame
+                      ? "Photo settings"
+                      : workspace === "studio"
+                        ? "Layouts & settings"
+                        : "Spread settings"}
+                  </span>
+                  <button
+                    className="icon-button"
+                    aria-label="Close inspector"
+                    onClick={() => {
+                      setInspectorOpen(false);
+                      if (workspace === "studio") setStudioInspectorOpen(false);
+                      setSelectedFrame("");
+                    }}
+                  >
+                    <X size={16} />
+                  </button>
+                </div>
+                {frame && asset ? (
+                  <>
+                    <div className="inspector-image">
+                      <img src={urls[asset.version]} alt={asset.filename} />
+                    </div>
+                    <div className="inspector-filename">
+                      {asset.filename}
+                      <small>
+                        {asset.width.toLocaleString()} ×{" "}
+                        {asset.height.toLocaleString()} px
+                      </small>
+                    </div>
+                    <div
+                      className={`ppi-tag ${effectivePpi(asset, frame, project) < project.targetPpi ? "warn" : ""}`}
+                    >
+                      <CircleAlert size={13} />
+                      {effectivePpi(asset, frame, project)} PPI effective
+                    </div>
+                    <div className="inspector-section">
+                      <h3>Crop & position</h3>
+                      <label className="slider-label">
+                        Zoom{" "}
+                        <span>
+                          {(
+                            fitCrop(asset, frame, project).width /
+                            frame.crop.width
+                          ).toFixed(1)}
+                          ×
+                        </span>
+                      </label>
+                      <input
+                        aria-label="Crop zoom"
+                        type="range"
+                        min="1"
+                        max="4"
+                        step="0.05"
+                        value={
+                          fitCrop(asset, frame, project).width /
+                          frame.crop.width
+                        }
+                        disabled={active.locked}
+                        onChange={(e) =>
+                          updateCrop(
+                            frame.id,
+                            zoomCrop(
+                              asset,
+                              frame,
+                              project,
+                              Number(e.target.value),
+                            ),
+                          )
+                        }
+                      />
+                      <p className="helper">
+                        Drag the photo on the canvas to reposition.
+                      </p>
+                      <button
+                        className="button full"
+                        disabled={active.locked}
+                        onClick={() =>
+                          updateCrop(frame.id, fitCrop(asset, frame, project))
+                        }
+                      >
+                        <RotateCcw size={14} /> Reset crop
+                      </button>
+                    </div>
+                    <div className="inspector-section">
+                      <h3>Original photo</h3>
+                      <button
+                        className="button full"
+                        onClick={() => {
+                          replaceId.current = asset.id;
+                          replaceInput.current?.click();
+                        }}
+                      >
+                        <Upload size={14} /> Refresh retouched photo
+                      </button>
+                      {asset.review && (
+                        <button
+                          className="button full"
+                          onClick={() => {
+                            const next = {
+                              ...project,
+                              assets: project.assets.map((a) =>
+                                a.id === asset.id ? { ...a, review: false } : a,
+                              ),
+                            };
+                            change(next);
+                            notify(
+                              "Review acknowledged for all usages of this photo.",
+                            );
+                          }}
+                        >
+                          <CheckCheck size={14} /> Confirm all crops reviewed
+                        </button>
+                      )}
+                      <button
+                        className="text-button danger"
+                        disabled={active.locked}
+                        onClick={() => {
+                          changeSpread({
+                            ...active,
+                            frames: active.frames.filter(
+                              (f) => f.id !== frame.id,
+                            ),
+                          });
+                          setSelectedFrame("");
+                        }}
+                      >
+                        <Trash2 size={13} /> Remove from spread
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {workspace === "studio" &&
+                      active &&
+                      active.frames.length > 0 && (
+                        <section className="inspector-layouts">
+                          <h3>
+                            Layouts <small>{layoutOptions.length}</small>
+                          </h3>
+                          <div className="quick-layouts">
+                            {quickLayouts.map((item) => (
+                              <button
+                                key={item.index}
+                                title={`Apply ${item.name}`}
+                                aria-label={`Apply ${item.name}`}
+                                disabled={active.locked || preview}
+                                className={
+                                  geometryKey(item.spread) ===
+                                  geometryKey(active)
+                                    ? "active"
+                                    : ""
+                                }
+                                onClick={() => changeSpread(item.spread)}
+                              >
+                                <AlbumCanvas
+                                  project={project}
+                                  spread={item.spread}
+                                  urls={urls}
+                                />
+                              </button>
+                            ))}
+                          </div>
+                          <button
+                            className="button full"
+                            onClick={() => setModal("layouts")}
+                            disabled={active.locked || preview}
+                          >
+                            Browse {layoutOptions.length} layouts
+                          </button>
+                        </section>
+                      )}
+                    <div className="inspector-section">
+                      <h3>The canvas</h3>
+                      <label className="field-label">
+                        Spread name
+                        <input
+                          value={active?.title || ""}
+                          disabled={!active || active.locked}
+                          onChange={(e) =>
+                            active &&
+                            changeSpread({ ...active, title: e.target.value })
+                          }
+                          placeholder="Name this moment"
+                        />
+                      </label>
+                      <label className="field-label">
+                        Page type
+                        <select
+                          value={active?.side || "spread"}
+                          disabled={!active || active.locked}
+                          onChange={(e) => {
+                            if (active)
+                              changeSpread(
+                                relayout(
+                                  {
+                                    ...active,
+                                    side: e.target.value as Spread["side"],
+                                  },
+                                  project,
+                                  active.layout,
+                                ),
+                              );
+                          }}
+                        >
+                          <option value="spread">Full spread</option>
+                          <option value="opening">Opening · right page</option>
+                          <option value="closing">Closing · left page</option>
+                        </select>
+                      </label>
+                      <label className="background-row">
+                        Background{" "}
+                        <input
+                          aria-label="Spread background"
+                          type="color"
+                          value={active?.background || "#ffffff"}
+                          disabled={!active || active.locked}
+                          onChange={(e) =>
+                            active &&
+                            changeSpread({
+                              ...active,
+                              background: e.target.value,
+                            })
+                          }
+                        />
+                        <span>{active?.background || "#ffffff"}</span>
+                      </label>
+                    </div>
+                    <div className="inspector-section">
+                      <h3>Fold protection</h3>
+                      <div className="segmented">
+                        <button
+                          className={project.fold === "avoid" ? "active" : ""}
+                          onClick={() => {
+                            const next = {
+                              ...project,
+                              fold: "avoid" as const,
+                            };
+                            next.spreads = next.spreads.map((s) =>
+                              s.locked ? s : relayout(s, next, s.layout),
+                            );
+                            change(next);
+                          }}
+                        >
+                          Avoid fold
+                        </button>
+                        <button
+                          className={project.fold === "across" ? "active" : ""}
+                          onClick={() => change({ ...project, fold: "across" })}
+                        >
+                          Across
+                        </button>
+                      </div>
+                      <p className="helper">
+                        Keep photographs clear of the center fold. Applies to
+                        unlocked spreads.
+                      </p>
+                      <div className="spec-row">
+                        <span>Safe zone</span>
+                        <b>{project.safeZone} in</b>
+                      </div>
+                      <div className="spec-row">
+                        <span>Bleed preset</span>
+                        <b>{project.bleed} in</b>
+                      </div>
+                    </div>
+                    <div className="inspector-section">
+                      <button
+                        className="button full"
+                        disabled={!active}
+                        onClick={() =>
+                          active &&
+                          changeSpread({ ...active, locked: !active.locked })
+                        }
+                      >
+                        {active?.locked ? (
+                          <UnlockKeyhole size={14} />
+                        ) : (
+                          <LockKeyhole size={14} />
+                        )}{" "}
+                        {active?.locked ? "Unlock spread" : "Lock spread"}
+                      </button>
+                      <p className="helper">
+                        Locked spreads stay just as you left them.
+                      </p>
+                    </div>
+                    <div className="inspector-tip">
+                      <Leaf size={18} />
+                      <p>
+                        A little breathing room.
+                        <br />
+                        <span>Let your best moments speak.</span>
+                      </p>
+                    </div>
+                  </>
+                )}
+              </aside>
+              <section className="filmstrip" aria-label="Spread browser">
+                <div className="filmstrip-heading">
+                  <span>
+                    Spreads <b>{project.spreads.length}</b>
+                  </span>
+                  <div>
+                    <button
+                      className="text-button"
+                      onClick={() => setView("storyboard")}
+                    >
+                      <Grid2X2 size={13} /> Storyboard
+                    </button>
+                    <button
+                      className="text-button"
+                      onClick={addSpread}
+                      disabled={preview}
+                    >
+                      <Plus size={14} /> Add spread
+                    </button>
+                  </div>
+                </div>
+                <div className="spread-list">
+                  {project.spreads.map((s, i) => (
+                    <button
+                      key={s.id}
+                      className={`spread-thumb ${active?.id === s.id ? "active" : ""}`}
+                      aria-current={active?.id === s.id ? "true" : undefined}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        showPageContext(s.id, e.clientX, e.clientY);
+                      }}
+                      onClick={() => navigate(s.id)}
+                      title={`${s.title}${s.locked ? " · Locked" : ""}`}
+                    >
+                      <div>
+                        <AlbumCanvas project={project} spread={s} urls={urls} />
+                        {s.locked && (
+                          <LockKeyhole className="thumb-lock" size={11} />
+                        )}
+                      </div>
+                      <span>
+                        <b>{String(i + 1).padStart(2, "0")}</b>
+                        {s.title}
+                      </span>
+                    </button>
+                  ))}
+                  <button
+                    className="add-spread-tile"
+                    onClick={addSpread}
+                    disabled={preview}
+                  >
+                    <Plus size={20} />
+                    <span>New spread</span>
+                  </button>
+                </div>
+              </section>
+            </div>
+          </>
+        )}
+        {view === "storyboard" && (
+          <section className="content-view">
+            <div className="view-heading">
+              <div>
+                <h2>A story, spread by spread.</h2>
+                <p>
+                  Drag to reorder. Crops and photo references travel with every
+                  spread.
+                </p>
+              </div>
+              <button className="button primary" onClick={addSpread}>
+                <Plus size={16} /> Add spread
+              </button>
+            </div>
+            <label className="story-density">
+              Density{" "}
+              <select
+                aria-label="Storyboard columns"
+                value={storyDensity}
+                onChange={(e) => setStoryDensity(Number(e.target.value))}
+              >
+                <option value={2}>2 columns</option>
+                <option value={3}>3 columns</option>
+                <option value={4}>4 columns</option>
+              </select>
+            </label>
+            <div className={`storyboard-grid density-${storyDensity}`}>
+              {project.spreads.map((s, i) => (
+                <article
+                  className="story-card"
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    showPageContext(s.id, e.clientX, e.clientY);
+                  }}
+                  key={s.id}
+                  draggable
+                  onDragStart={() => {
+                    dragSpread.current = s.id;
+                  }}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const from = project.spreads.findIndex(
+                      (item) => item.id === dragSpread.current,
+                    );
+                    if (from < 0 || from === i) return;
+                    const next = [...project.spreads];
+                    const [moved] = next.splice(from, 1);
+                    next.splice(i, 0, moved);
+                    change({ ...project, spreads: next });
+                  }}
+                >
+                  <button
+                    className="story-preview"
+                    onClick={() => {
+                      navigate(s.id);
+                      setView("editor");
+                    }}
+                  >
+                    <AlbumCanvas project={project} spread={s} urls={urls} />
+                  </button>
+                  <div className="story-card-info">
+                    <span className="story-number">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <div>
+                      <strong>{s.title}</strong>
+                      <small>
+                        {s.frames.length} photos ·{" "}
+                        {s.side === "spread"
+                          ? "Full spread"
+                          : s.side === "opening"
+                            ? "Opening page"
+                            : "Closing page"}
+                      </small>
+                    </div>
+                    {buttonIcon(
+                      s.locked ? (
+                        <LockKeyhole size={15} />
+                      ) : (
+                        <UnlockKeyhole size={15} />
+                      ),
+                      s.locked ? "Unlock spread" : "Lock spread",
+                      () =>
+                        change({
+                          ...project,
+                          spreads: project.spreads.map((item) =>
+                            item.id === s.id
+                              ? { ...s, locked: !s.locked }
+                              : item,
+                          ),
+                        }),
+                    )}
+                    {buttonIcon(<Copy size={15} />, "Duplicate spread", () => {
+                      const copy = {
+                        ...s,
+                        id: uid(),
+                        title: `${s.title} (copy)`,
+                        frames: s.frames.map((f) => ({ ...f, id: uid() })),
+                      };
+                      const next = [...project.spreads];
+                      next.splice(i + 1, 0, copy);
+                      change({ ...project, spreads: next });
+                    })}
+                    {buttonIcon(
+                      <Trash2 size={15} />,
+                      "Delete spread",
+                      () =>
+                        change({
+                          ...project,
+                          spreads: project.spreads.filter(
+                            (item) => item.id !== s.id,
+                          ),
+                        }),
+                      s.locked,
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+            {!project.spreads.length && (
+              <div className="empty-view">
+                <Images size={30} />
+                <h2>Your storyboard is ready for its first moment.</h2>
+                <button className="button" onClick={addSpread}>
+                  Create a spread
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+        {view === "preflight" && (
+          <section className="content-view">
+            <div className="view-heading">
+              <div>
+                <h2>A little care before you share.</h2>
+                <p>
+                  Live checks across the whole album · Revision{" "}
+                  {project.revision}
+                </p>
+              </div>
+              <button
+                className="button"
+                onClick={() =>
+                  notify("Preflight is up to date for the current revision.")
+                }
+              >
+                <RotateCcw size={15} /> Run preflight
+              </button>
+            </div>
+            <div className="check-summary">
+              <div>
+                <ShieldCheck size={22} />
+                <span>
+                  <strong>{errors.length}</strong> Errors
+                </span>
+              </div>
+              <div>
+                <CircleAlert size={22} />
+                <span>
+                  <strong>{warnings.length}</strong> Warnings
+                </span>
+              </div>
+              <div>
+                <Images size={22} />
+                <span>
+                  <strong>{project.spreads.length}</strong> Spreads checked
+                </span>
+              </div>
+            </div>
+            <div className="findings">
+              {findingGroups.map(([reason, items]) => (
+                <details
+                  className="finding-group"
+                  key={reason}
+                  open={items.length === 1}
+                >
+                  <summary>
+                    <span className={`finding-icon ${items[0].level}`}>
+                      <CircleAlert size={18} />
+                    </span>
+                    <span>
+                      <strong>
+                        {reason === "ppi"
+                          ? "Low resolution"
+                          : reason === "review"
+                            ? "Retouch crop review"
+                            : reason === "missing"
+                              ? "Missing originals"
+                              : reason === "fold"
+                                ? "Fold protection"
+                                : reason === "empty"
+                                  ? "Empty spreads"
+                                  : items[0].title}
+                      </strong>
+                      <small>
+                        {items.length > 1
+                          ? `${items.length} placements · expand to review each frame`
+                          : items[0].spreadId
+                            ? "1 placement · expand for location"
+                            : items[0].detail}
+                      </small>
+                    </span>
+                    <b>{items.length > 1 ? items.length : items[0].level}</b>
+                    <ChevronDown size={17} />
+                  </summary>
+                  <div>
+                    {items.map((f) => {
+                      const spread = project.spreads.find(
+                          (s) => s.id === f.spreadId,
+                        ),
+                        frame = spread?.frames.find(
+                          (frame) => frame.id === f.frameId,
+                        ),
+                        a = project.assets.find((a) => a.id === frame?.assetId);
+                      return (
+                        <button
+                          key={f.id}
+                          className={`finding ${f.level}`}
+                          onClick={() => gotoFinding(f)}
+                          disabled={!f.spreadId}
+                        >
+                          {a && (
+                            <img
+                              className="finding-thumbnail"
+                              src={urls[a.version]}
+                              alt={a.filename}
+                            />
+                          )}
+                          <span>
+                            <strong>{f.title}</strong>
+                            <small>
+                              {spread &&
+                                `Spread ${project.spreads.indexOf(spread) + 1}${frame ? ` · Frame ${spread.frames.indexOf(frame) + 1}` : ""} · `}
+                              {f.detail}
+                            </small>
+                          </span>
+                          {f.spreadId && <ArrowUpRight size={17} />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </details>
+              ))}
+            </div>
+          </section>
+        )}
+        {view === "retouch" && (
+          <section className="content-view">
+            <div className="view-heading">
+              <div>
+                <h2>The finishing touches.</h2>
+                <p>
+                  Every photo, every placement. Refresh an original to update
+                  all its usages.
+                </p>
+              </div>
+              <div className="heading-actions">
+                <button className="button" onClick={() => void copyNames()}>
+                  <Copy size={15} /> Copy filenames
+                </button>
+                <button
+                  className="button primary"
+                  onClick={() =>
+                    download(
+                      new Blob([retouchCsv(project)], {
+                        type: "text/csv;charset=utf-8",
+                      }),
+                      "foliq-retouch-usages.csv",
+                    )
+                  }
+                >
+                  <Download size={15} /> Export CSV
+                </button>
+              </div>
+            </div>
+            <div className="retouch-search">
+              <Search size={17} />
+              <input
+                aria-label="Search retouch filenames"
+                placeholder="Search filenames…"
+                value={retouchSearch}
+                onChange={(e) => setRetouchSearch(e.target.value)}
+              />
+            </div>
+            <div className="retouch-table">
+              <div className="table-head">
+                <span>PHOTO</span>
+                <span>USED ON SPREADS</span>
+                <span>SOURCE</span>
+                <span>ACTION</span>
+              </div>
+              {project.assets
+                .filter(
+                  (a) =>
+                    used.has(a.id) &&
+                    a.filename
+                      .toLowerCase()
+                      .includes(retouchSearch.toLowerCase()),
+                )
+                .map((a) => {
+                  const usages = project.spreads.flatMap((s, i) =>
+                    s.frames
+                      .filter((f) => f.assetId === a.id)
+                      .map((f) => ({ spread: s, index: i, frame: f })),
+                  );
+                  return (
+                    <div className="table-row" key={a.id}>
+                      <div className="retouch-photo">
+                        <img src={urls[a.version]} alt="" />
+                        <span>
+                          <b>{a.filename}</b>
+                          <small>{a.path}</small>
+                        </span>
+                      </div>
+                      <div className="usage-chips">
+                        {usages.map((u) => (
+                          <button
+                            key={u.frame.id}
+                            onClick={() => {
+                              navigate(u.spread.id);
+                              setSelectedFrame(u.frame.id);
+                              setView("editor");
+                            }}
+                          >
+                            {String(u.index + 1).padStart(2, "0")}
+                          </button>
+                        ))}
+                      </div>
+                      <span className="source-dimensions">
+                        {a.width} × {a.height}
+                        <small>
+                          {a.review
+                            ? "Crop review required"
+                            : "Original available"}
+                        </small>
+                      </span>
+                      <button
+                        className="button"
+                        onClick={() => {
+                          replaceId.current = a.id;
+                          replaceInput.current?.click();
+                        }}
+                      >
+                        <Upload size={13} /> Refresh
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+            <div className="notice">
+              <FileCheck2 size={18} />
+              <p>
+                The CSV includes every frame, including repeated photos with
+                different crops. Refreshing a photo with the same proportions
+                preserves its crops. Changed proportions are flagged for review.
+              </p>
+            </div>
+          </section>
+        )}
+      </main>
+      {pageContext && (
+        <div
+          className="context-backdrop"
+          onClick={() => setPageContext(null)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setPageContext(null);
+          }}
+        >
+          <div
+            role="menu"
+            aria-label="Page type"
+            className="page-context"
+            style={{ left: pageContext.x, top: pageContext.y }}
+          >
+            <button
+              autoFocus
+              role="menuitem"
+              disabled={
+                preview ||
+                project.spreads.find((s) => s.id === pageContext.id)?.locked
+              }
+              onClick={() => setPageSide("spread")}
+            >
+              Full spread
+            </button>
+            {project.spreads[0]?.id === pageContext.id && (
+              <button
+                role="menuitem"
+                disabled={preview || project.spreads[0].locked}
+                onClick={() => setPageSide("opening")}
+              >
+                Opening · right page
+              </button>
+            )}
+            {project.spreads.at(-1)?.id === pageContext.id && (
+              <button
+                role="menuitem"
+                disabled={preview || project.spreads.at(-1)!.locked}
+                onClick={() => setPageSide("closing")}
+              >
+                Closing · left page
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {modal && (
+        <ModalShell
+          title={
+            modal === "new"
+              ? "Start a new story"
+              : modal === "settings"
+                ? "Album settings"
+                : modal === "layouts"
+                  ? "A place for every moment"
+                  : modal === "export"
+                    ? "Ready to share your story?"
+                    : "Made for the stories that matter."
+          }
+          subtitle={
+            modal === "layouts"
+              ? "Choose a layout for this spread. Your photo order stays the same."
+              : modal === "export"
+                ? `Screen proof · Revision ${project.revision}`
+                : undefined
+          }
+          onClose={closeModal}
+          wide={modal === "layouts"}
+        >
+          {(modal === "new" || modal === "settings") && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveForm();
+              }}
+            >
+              <label className="field-label">
+                Album name
+                <input
+                  required
+                  maxLength={120}
+                  value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+              </label>
+              <label className="field-label">
+                Client / collection
+                <input
+                  maxLength={180}
+                  value={form.client}
+                  onChange={(e) => setForm({ ...form, client: e.target.value })}
+                  placeholder="e.g. Amelia & James · 14 June 2026"
+                />
+              </label>
+              <div className="form-grid">
+                <label className="field-label">
+                  Page width (in)
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    step="0.01"
+                    required
+                    value={form.width}
+                    onChange={(e) =>
+                      setForm({ ...form, width: Number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Page height (in)
+                  <input
+                    type="number"
+                    min="1"
+                    max="30"
+                    step="0.01"
+                    required
+                    value={form.height}
+                    onChange={(e) =>
+                      setForm({ ...form, height: Number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Bleed preset (in)
+                  <input
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.001"
+                    required
+                    value={form.bleed}
+                    onChange={(e) =>
+                      setForm({ ...form, bleed: Number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label className="field-label">
+                  Safe zone (in)
+                  <input
+                    type="number"
+                    min="0"
+                    max="2"
+                    step="0.01"
+                    required
+                    value={form.safeZone}
+                    onChange={(e) =>
+                      setForm({ ...form, safeZone: Number(e.target.value) })
+                    }
+                  />
+                </label>
+              </div>
+              <label className="field-label">
+                Target print PPI
+                <input
+                  type="number"
+                  min="72"
+                  max="600"
+                  required
+                  value={form.targetPpi}
+                  onChange={(e) =>
+                    setForm({ ...form, targetPpi: Number(e.target.value) })
+                  }
+                />
+              </label>
+              <div className="notice">
+                <Images size={18} />
+                <p>
+                  Full spread: {form.width * 2} × {form.height} inches.
+                  {modal === "new"
+                    ? " The current album remains available through Undo. Download a portable backup to keep it independently."
+                    : " Changing page dimensions refits photo crops."}{" "}
+                  You can include this bleed width in a screen proof.
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="button" onClick={closeModal}>
+                  Cancel
+                </button>
+                <button className="button primary" type="submit">
+                  {modal === "new" ? "Create album" : "Save settings"}{" "}
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+            </form>
+          )}
+          {modal === "layouts" && active && (
+            <>
+              <div className="layout-browser-toolbar">
+                <span>
+                  {layoutOptions.length} distinct layouts ·{" "}
+                  {active.frames.length} photos ·{" "}
+                  {project.fold === "avoid" ? "Fold protected" : "Across fold"}
+                </span>
+                <div
+                  className="segmented layout-filters"
+                  role="group"
+                  aria-label="Filter layouts"
+                >
+                  {(
+                    [
+                      ["all", "All"],
+                      ["bleed", "Full Bleed"],
+                      ["favourites", "Favourites"],
+                    ] as const
+                  ).map(([filter, label]) => (
+                    <button
+                      key={filter}
+                      aria-pressed={layoutFilter === filter}
+                      className={layoutFilter === filter ? "active" : ""}
+                      onClick={() => setLayoutFilter(filter)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {layoutFilter === "bleed" && (
+                <p className="bleed-layout-note">
+                  Photos reach the outside trim edges.{" "}
+                  {active.side === "spread" && project.fold === "avoid"
+                    ? "The center gutter stays clear. Choose Across under Fold protection to fill across it."
+                    : "To show artwork beyond the trim, enable Include bleed in Export proof."}
+                </p>
+              )}
+              <div className="layout-gallery">
+                {visibleLayouts.map((item) => (
+                  <button
+                    className={`layout-choice ${activeGeometry === item.key ? "active" : ""}`}
+                    aria-pressed={activeGeometry === item.key}
+                    key={item.index}
+                    onClick={() => {
+                      changeSpread(item.spread);
+                      closeModal();
+                    }}
+                  >
+                    <AlbumCanvas
+                      project={project}
+                      spread={item.spread}
+                      urls={urls}
+                    />
+                    <span>
+                      {item.name}
+                      {activeGeometry === item.key && <Check size={14} />}
+                    </span>
+                  </button>
+                ))}
+                {!visibleLayouts.length && (
+                  <p className="helper">
+                    {layoutFilter === "favourites"
+                      ? "No favourite matches yet. Save a layout with the star in the dock."
+                      : "No layouts match this filter."}
+                  </p>
+                )}
+              </div>
+              {savedTemplates.length > 0 && (
+                <>
+                  <h3 className="template-heading">Your templates</h3>
+                  <div className="saved-templates">
+                    {savedTemplates.map((t, i) => (
+                      <button
+                        key={i}
+                        className="button"
+                        disabled={!templateFits(t.rects)}
+                        onClick={() => {
+                          changeSpread({
+                            ...active,
+                            frames: active.frames.map((f, j) => {
+                              const a = project.assets.find(
+                                (a) => a.id === f.assetId,
+                              );
+                              return {
+                                ...f,
+                                ...t.rects[j],
+                                crop: a
+                                  ? fitCrop(a, t.rects[j], project)
+                                  : f.crop,
+                              };
+                            }),
+                          });
+                          closeModal();
+                        }}
+                      >
+                        <LayoutTemplate size={15} />
+                        {t.name} · {t.rects.length} photos
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <p className="helper">
+                Layouts follow the album’s fold protection setting. A spread
+                supports 1–8 photos.
+              </p>
+            </>
+          )}
+          {modal === "export" && (
+            <>
+              <div className="export-proof-card">
+                <div className="export-icon">
+                  <FileImage size={27} />
+                </div>
+                <div>
+                  <h3>A beautiful screen proof.</h3>
+                  <p>
+                    JPEG previews for review. Originals and crops stay intact.
+                  </p>
+                </div>
+              </div>
+              <label className="field-label">
+                Export scope
+                <select
+                  value={exportScope}
+                  onChange={(e) =>
+                    setExportScope(e.target.value as "all" | "current")
+                  }
+                >
+                  <option value="all">
+                    Entire album · {project.spreads.length} spreads · ZIP
+                  </option>
+                  <option value="current">Current spread · JPEG</option>
+                </select>
+              </label>
+              <label className="field-label">
+                Screen proof resolution
+                <select
+                  value={proofPpi}
+                  onChange={(e) => setProofPpi(Number(e.target.value))}
+                >
+                  <option value={72}>72 proof PPI · lightweight</option>
+                  <option value={100}>100 proof PPI · recommended</option>
+                  <option value={150}>150 proof PPI · detailed</option>
+                </select>
+              </label>
+              <label className="proof-bleed">
+                <input
+                  type="checkbox"
+                  checked={includeBleed && project.bleed > 0}
+                  disabled={project.bleed <= 0}
+                  onChange={(e) => setIncludeBleed(e.target.checked)}
+                />
+                <span>
+                  <strong>Include bleed ({project.bleed} in per edge)</strong>
+                  <small>
+                    Extends the trim edge pixels into the bleed area for review.
+                  </small>
+                </span>
+              </label>
+              <div
+                className={`export-check ${errors.length ? "has-errors" : ""}`}
+              >
+                <ShieldCheck size={19} />
+                <div>
+                  <b>
+                    {errors.length
+                      ? `${errors.length} errors must be resolved`
+                      : "Ready for a screen proof"}
+                  </b>
+                  <span>
+                    {warnings.length} warnings · report included with album ZIP
+                  </span>
+                </div>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setView("preflight");
+                    closeModal();
+                  }}
+                >
+                  Review <ArrowUpRight size={13} />
+                </button>
+              </div>
+              <div className="notice">
+                <CircleAlert size={18} />
+                <p>
+                  JPEG output is a watermarked screen proof. Print JPEG, PDF and
+                  ICC conversion are pending.
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button className="button" onClick={closeModal}>
+                  Keep editing
+                </button>
+                <button
+                  className="button primary"
+                  disabled={!!errors.length || !!busy}
+                  onClick={() => void exportProof()}
+                >
+                  <Download size={16} /> Export proof
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "about" && (
+            <>
+              <div className="about-logo">
+                <Leaf size={38} />
+                <h1>foliq.</h1>
+                <span>STUDIO ALPHA 0.1</span>
+              </div>
+              <p className="about-copy">
+                A quiet space to turn photographs into stories. This first
+                working build keeps your album and imported originals on this
+                device, with undo history and portable backups.
+              </p>
+              <div className="notice">
+                <HardDrive size={18} />
+                <p>
+                  Browser data can be cleared by your browser or operating
+                  system. Download portable backups regularly. The native
+                  desktop shell is scaffolded; native storage, legacy migration
+                  and print color management are still in development.
+                </p>
+              </div>
+              <p className="helper">
+                Sample wedding photographs: Unsplash. Demo photos are bundled
+                locally; the editor makes no cloud uploads.
+              </p>
+              <div className="modal-actions">
+                <button className="button primary" onClick={closeModal}>
+                  Back to your story <ArrowRight size={15} />
+                </button>
+              </div>
+            </>
+          )}
+        </ModalShell>
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          <Check size={17} />
+          <span>{toast}</span>
+          <button
+            aria-label="Dismiss notification"
+            onClick={() => setToast("")}
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
+      {busy && (
+        <div className="busy-indicator" role="status">
+          <span className="spinner" />
+          {busy}
+        </div>
+      )}
+    </div>
+  );
+}

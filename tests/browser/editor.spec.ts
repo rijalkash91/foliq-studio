@@ -1,0 +1,417 @@
+import { test, expect } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { unzipSync } from "fflate";
+const snapshot = async (page: Page) =>
+  page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const r = indexedDB.open("foliq-studio-alpha", 1);
+      r.onsuccess = () => resolve(r.result);
+      r.onerror = reject;
+    });
+    return new Promise<any>((resolve, reject) => {
+      const r = db
+        .transaction("documents")
+        .objectStore("documents")
+        .get("active");
+      r.onsuccess = () => {
+        db.close();
+        resolve(r.result);
+      };
+      r.onerror = reject;
+    });
+  });
+const workspace = async (page: Page, name: string) => {
+  await page.getByRole("button", { name: /^Workspace:/ }).click();
+  await page
+    .getByRole("menuitemradio", { name: new RegExp(name, "i") })
+    .click();
+};
+const fileAction = async (page: Page, name: string) => {
+  await page.getByLabel("Project menu", { exact: true }).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
+};
+const saved = async (page: Page) =>
+  expect(page.locator(".save-status")).toHaveText("All changes saved");
+test.beforeEach(async ({ page }) => {
+  await page.goto("/");
+  await expect(
+    page.getByRole("heading", { name: "A day to remember" }),
+  ).toBeVisible();
+  await saved(page);
+});
+test("opens an offline demo and switches workspaces without changing the document", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  expect(before.project.assets).toHaveLength(8);
+  expect(before.project.spreads).toHaveLength(6);
+  const remote: string[] = [];
+  page.on("request", (r) => {
+    if (
+      r.url().startsWith("http") &&
+      !r.url().startsWith("http://127.0.0.1:1420")
+    )
+      remote.push(r.url());
+  });
+  await workspace(page, "studio");
+  await expect(page.locator(".asset-panel.horizontal")).toBeVisible();
+  await workspace(page, "focus");
+  await expect(page.locator(".inspector")).not.toBeVisible();
+  await workspace(page, "essentials");
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.getByRole("button", { name: "Switch to light theme" }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(page.locator(".canvas-stage .interactive")).toHaveCount(0);
+  await page.getByRole("button", { name: "Design", exact: true }).click();
+  expect((await snapshot(page)).project).toEqual(before.project);
+  expect(remote).toEqual([]);
+  await page.screenshot({
+    path: "test-results/foliq-studio-light.png",
+    fullPage: true,
+  });
+});
+test("recovers an edited crop after reload and keeps durable undo/redo", async ({
+  page,
+}) => {
+  await page.locator(".canvas-stage .photo-frame").first().click();
+  await page.getByLabel("Crop zoom").fill("2");
+  await saved(page);
+  const crop = (await snapshot(page)).project.spreads[1].frames[0].crop;
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "A day to remember" }),
+  ).toBeVisible();
+  await saved(page);
+  expect((await snapshot(page)).project.spreads[1].frames[0].crop).toEqual(
+    crop,
+  );
+  await page.getByRole("button", { name: "Undo · ⌘Z", exact: true }).click();
+  await saved(page);
+  expect((await snapshot(page)).project.spreads[1].frames[0].crop).not.toEqual(
+    crop,
+  );
+  await page.getByRole("button", { name: "Redo · ⇧⌘Z", exact: true }).click();
+  await saved(page);
+  expect((await snapshot(page)).project.spreads[1].frames[0].crop).toEqual(
+    crop,
+  );
+});
+test("imports managed originals and carries them through portable backup and restore", async ({
+  page,
+}) => {
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("public/demo/together.jpg");
+  await expect(
+    page.getByRole("status").filter({ hasText: "1 photos imported" }),
+  ).toBeVisible();
+  await saved(page);
+  expect((await snapshot(page)).project.assets).toHaveLength(9);
+  const downloadPromise = page.waitForEvent("download");
+  await fileAction(page, "Download backup");
+  const backup = await downloadPromise;
+  const path = await backup.path();
+  expect(path).toBeTruthy();
+  const portable = JSON.parse(await readFile(path!, "utf8"));
+  expect(portable.format).toBe("foliq-studio-portable");
+  expect(Object.keys(portable.files)).toHaveLength(9);
+  await fileAction(page, "New album");
+  await page.getByLabel("Album name", { exact: true }).fill("A fresh start");
+  await page
+    .getByRole("button", { name: "Create album", exact: false })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "A fresh start" }),
+  ).toBeVisible();
+  await saved(page);
+  await page
+    .locator("input[type=file]")
+    .nth(1)
+    .setInputFiles({
+      name: "test.foliq",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(portable)),
+    });
+  await expect(
+    page.getByRole("heading", { name: "A day to remember" }),
+  ).toBeVisible();
+  await saved(page);
+  expect((await snapshot(page)).project.assets).toHaveLength(9);
+});
+test("locks spreads against editing and links preflight findings to their photo", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  await page
+    .getByRole("button", { name: "Open inspector", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Lock spread", exact: true }).click();
+  await saved(page);
+  await expect(
+    page.getByRole("button", { name: "Next layout · ↓" }),
+  ).toBeDisabled();
+  await expect(page.locator(".canvas-stage .interactive")).toHaveCount(0);
+  await page
+    .getByRole("button", { name: "Unlock spread", exact: true })
+    .click();
+  await saved(page);
+  await page.getByRole("button", { name: /^Preflight/ }).click();
+  await expect(
+    page.getByRole("heading", { name: "A little care before you share." }),
+  ).toBeVisible();
+  await page
+    .locator(".finding-group summary")
+    .filter({ hasText: "Low resolution" })
+    .click();
+  await page
+    .locator(".finding.warning")
+    .filter({ hasText: "Low resolution" })
+    .first()
+    .click();
+  await expect(page.getByLabel("Crop zoom")).toBeVisible();
+  expect((await snapshot(page)).project.spreads[1].frames).toEqual(
+    before.project.spreads[1].frames,
+  );
+});
+test("retouch preserves every crop for matching proportions and flags changed proportions", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  const usages = before.project.spreads.flatMap((s: any) =>
+    s.frames.filter((f: any) => f.assetId === "demo-2"),
+  );
+  expect(usages.length).toBeGreaterThan(1);
+  await page.getByRole("button", { name: "Retouch list", exact: true }).click();
+  await page
+    .locator(".table-row")
+    .filter({ hasText: "AJ_0003.jpg" })
+    .getByRole("button", { name: "Refresh", exact: true })
+    .click();
+  await page
+    .locator("input[type=file]")
+    .nth(2)
+    .setInputFiles("public/demo/together.jpg");
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "Original refreshed. All existing crops preserved." }),
+  ).toBeVisible();
+  await saved(page);
+  const after = await snapshot(page);
+  expect(
+    after.project.spreads.flatMap((s: any) =>
+      s.frames.filter((f: any) => f.assetId === "demo-2"),
+    ),
+  ).toEqual(usages);
+  expect(after.project.assets.find((a: any) => a.id === "demo-2").review).toBe(
+    false,
+  );
+  await page
+    .locator(".table-row")
+    .filter({ hasText: "together.jpg" })
+    .getByRole("button", { name: "Refresh", exact: true })
+    .click();
+  await page
+    .locator("input[type=file]")
+    .nth(2)
+    .setInputFiles("public/demo/the-details.jpg");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Proportions changed." }),
+  ).toBeVisible();
+  await saved(page);
+  expect(
+    (await snapshot(page)).project.assets.find((a: any) => a.id === "demo-2")
+      .review,
+  ).toBe(true);
+});
+test("exports full spreads, opening/closing single pages and a revision report", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Export proof", exact: true }).click();
+  const promise = page.waitForEvent("download");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Export proof", exact: true })
+    .click();
+  const result = await promise;
+  const zip = unzipSync(new Uint8Array(await readFile((await result.path())!)));
+  expect(Object.keys(zip)).toHaveLength(7);
+  const report = JSON.parse(new TextDecoder().decode(zip["proof-report.json"]));
+  expect(report.iccVerified).toBe(false);
+  expect(report.bleedIncluded).toBe(false);
+  expect(report.type).toBe("screen-proof");
+  const dimensions = async (bytes: Uint8Array) =>
+    page.evaluate(async (encoded) => {
+      const image = new Image();
+      image.src = `data:image/jpeg;base64,${encoded}`;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }, Buffer.from(bytes).toString("base64"));
+  expect(await dimensions(zip["001-opening.jpg"])).toEqual([1200, 1200]);
+  expect(await dimensions(zip["002-spread.jpg"])).toEqual([2400, 1200]);
+  expect(await dimensions(zip["006-closing.jpg"])).toEqual([1200, 1200]);
+});
+test("reordering preserves stable IDs and exact crop data", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  await page
+    .getByRole("button", { name: "Storyboard", exact: true })
+    .first()
+    .click();
+  const cards = page.locator(".story-card");
+  await cards.nth(0).dragTo(cards.nth(2));
+  await saved(page);
+  const after = await snapshot(page);
+  expect(after.project.spreads[2].id).toBe(before.project.spreads[0].id);
+  expect(after.project.spreads[2].frames).toEqual(
+    before.project.spreads[0].frames,
+  );
+});
+test("canvas keeps its physical proportions at short and narrow window sizes", async ({
+  page,
+}) => {
+  for (const [width, height] of [
+    [1440, 800],
+    [1100, 760],
+    [800, 720],
+    [600, 800],
+  ]) {
+    await page.setViewportSize({ width, height });
+    const rect = await page.locator(".canvas-wrap>.album-canvas").boundingBox();
+    expect(rect).not.toBeNull();
+    expect(rect!.width).toBeGreaterThan(100);
+    expect(Math.abs(rect!.width / rect!.height - 2)).toBeLessThan(0.01);
+  }
+  await page.screenshot({
+    path: "test-results/foliq-studio-small.png",
+    fullPage: true,
+  });
+});
+test("dialog typing retains keyboard focus and preview ignores document shortcuts", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  await page
+    .getByRole("button", { name: "Album settings", exact: true })
+    .click();
+  const name = page.getByLabel("Album name", { exact: true });
+  await name.clear();
+  await name.pressSequentially("A typed album", { delay: 20 });
+  await expect(name).toHaveValue("A typed album");
+  await expect(name).toBeFocused();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Next layout · ↓", exact: true })
+    .click();
+  await saved(page);
+  const edited = await snapshot(page);
+  expect(edited.project.revision).toBeGreaterThan(before.project.revision);
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.keyboard.press("Meta+z");
+  expect((await snapshot(page)).project).toEqual(edited.project);
+});
+test("a portable backup still includes unsaved originals when storage writes fail", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (...args) {
+      if (this.name === "originals")
+        throw new DOMException("Simulated storage full", "QuotaExceededError");
+      return original.apply(this, args);
+    };
+  });
+  await page
+    .locator("input[type=file]")
+    .first()
+    .setInputFiles("public/demo/together.jpg");
+  await expect(page.locator(".save-status")).toHaveText(
+    "Save failed · download a backup",
+  );
+  expect((await snapshot(page)).project.assets).toHaveLength(8);
+  const promise = page.waitForEvent("download");
+  await fileAction(page, "Download backup");
+  const file = await promise;
+  const portable = JSON.parse(await readFile((await file.path())!, "utf8"));
+  expect(portable.project.assets).toHaveLength(9);
+  expect(Object.keys(portable.files)).toHaveLength(9);
+  expect(portable.files[portable.project.assets[8].version]).toMatch(
+    /^data:image\/jpeg;base64,/,
+  );
+});
+
+test("offers full bleed layouts and exports an optional bleed proof without resizing the trim", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  await page.getByRole("button", { name: "All layouts", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const layoutCount = await dialog.locator(".layout-choice").count();
+  expect(layoutCount).toBeGreaterThan(6);
+  await dialog.getByRole("button", { name: "Full Bleed", exact: true }).click();
+  const template = dialog
+    .locator(".layout-choice")
+    .filter({ hasText: /^Full Bleed$/ });
+  await expect(template).toBeVisible();
+  await template.click();
+  await expect(
+    page.getByTestId("active-paper").locator(".photo-frame").first(),
+  ).toHaveCSS("top", "0px");
+  await saved(page);
+  const edited = await snapshot(page);
+  expect(
+    edited.project.spreads[1].frames.map((f: { id: string }) => f.id),
+  ).toEqual(before.project.spreads[1].frames.map((f: { id: string }) => f.id));
+  expect(edited.project.spreads[1].frames[0]).toMatchObject({
+    x: 0,
+    y: 0,
+    height: 1,
+  });
+  expect(edited.project.spreads[1].frames[0].width).toBeLessThan(0.5);
+  await page.getByRole("button", { name: "Export proof", exact: true }).click();
+  await dialog.getByRole("checkbox", { name: /Include bleed/ }).check();
+  const download = page.waitForEvent("download");
+  await dialog
+    .getByRole("button", { name: "Export proof", exact: true })
+    .click();
+  const proof = await download;
+  const zip = unzipSync(new Uint8Array(await readFile((await proof.path())!)));
+  const report = JSON.parse(new TextDecoder().decode(zip["proof-report.json"]));
+  expect(report).toMatchObject({
+    bleedIncluded: true,
+    bleedInchesPerEdge: 0.125,
+    bleedPixelsPerEdge: 13,
+    bleedMethod: "edge-extension",
+  });
+  for (const [name, width] of [
+    ["001-opening.jpg", 1226],
+    ["002-spread.jpg", 2426],
+    ["006-closing.jpg", 1226],
+  ] as const) {
+    const result = await page.evaluate(async (encoded) => {
+      const img = new Image();
+      img.src = `data:image/jpeg;base64,${encoded}`;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d")!;
+      ctx.drawImage(img, 0, 0);
+      const outside = ctx.getImageData(2, 100, 1, 1).data;
+      const edge = ctx.getImageData(13, 100, 1, 1).data;
+      return {
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        edgeDifference: Math.max(
+          ...[0, 1, 2].map((i) => Math.abs(outside[i] - edge[i])),
+        ),
+      };
+    }, Buffer.from(zip[name]).toString("base64"));
+    expect(result).toMatchObject({ width, height: 1226 });
+    expect(result.edgeDifference).toBeLessThan(30);
+  }
+});
