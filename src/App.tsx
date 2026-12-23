@@ -2834,7 +2834,10 @@ export default function App() {
                 <p>
                   Full spread: {form.width * 2} × {form.height} inches.
                   {modal === "new"
-                    ? " The current album remains available through Undo. Download a portable backup to keep it independently."
+                    ? // On desktop, unsaved work was settled before this form.
+                      desktop
+                      ? ""
+                      : " The current album remains available through Undo. Download a portable backup to keep it independently."
                     : " Changing page dimensions refits photo crops."}{" "}
                   You can include this bleed width in a screen proof.
                 </p>

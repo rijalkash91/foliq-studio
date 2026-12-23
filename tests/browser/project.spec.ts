@@ -391,6 +391,8 @@ test("a new project asks about unsaved work and never inherits the file", async 
   await page.locator(".canvas-stage").focus();
   await page.keyboard.press("ControlOrMeta+n");
   await answer(page, "Don’t save");
+  const form = page.getByRole("dialog", { name: "Start a new story" });
+  await expect(form).toContainText("Full spread: 24 × 12 inches. You can");
   await page.getByLabel("Album name", { exact: true }).fill("Another");
   await page.getByRole("button", { name: "Create album" }).click();
   await expect(title(page, "Another")).toBeVisible();
