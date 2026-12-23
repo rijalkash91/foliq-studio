@@ -78,12 +78,13 @@ npm run tauri dev
 npm run tauri build -- --no-bundle
 ```
 
-The native shell compiles and runs on Apple Silicon. Backups, screen proofs and CSV files are saved through the native save dialog: `save_file` writes a temporary file beside the chosen location and renames it, so a failed save leaves no partial file. macOS can also ask once for access to folders such as Downloads. Installer bundling is disabled until native storage, signing, final app icons and distribution are implemented. This is an unsigned development build, not a distributable `.app`.
+The native shell compiles and runs on Apple Silicon. **Save project** (⌘S) asks for a file once and then writes to it again, also after a restart; **Save as…** (⇧⌘S) switches to another file. The header shows whether that file is current; IndexedDB is only the recovery copy. Project files still use the portable v1 format with embedded originals, so they are limited to 500 MB and are never autosaved. Backups, screen proofs and CSV files are saved through the native save dialog: `save_file` writes a temporary file beside the chosen location and renames it, so a failed save leaves no partial file. macOS can also ask once for access to folders such as Downloads. Installer bundling is disabled until native storage, signing, final app icons and distribution are implemented. This is an unsigned development build, not a distributable `.app`.
 
 ## Structure
 
 - `src/model.ts`: versioned document, layout/crop geometry, PPI, preflight, history, validation and CSV.
 - `src/storage.ts`: managed originals, atomic snapshot storage, photo import, portable serialization.
+- `src/project.ts`: the desktop project file: save, save as and its last known state.
 - `src/save.ts`: native save dialog on desktop, browser download in the web demo.
 - `src/export.ts`: screen-proof rasterization and staged ZIP creation.
 - `src/App.tsx`: editor UI; workspace/theme/selection stay outside the document.

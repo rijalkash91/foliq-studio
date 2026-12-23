@@ -214,20 +214,25 @@ export async function blobDataUrl(blob: Blob): Promise<string> {
     reader.readAsDataURL(blob);
   });
 }
+// Files above this cannot be opened again, so they must not be written either.
+const portableLimit = 500 * 1024 * 1024;
 export async function portableBlob(
   project: Project,
   pendingFiles: Map<string, Blob> = new Map(),
 ): Promise<Blob> {
   const files: Record<string, string> = {};
+  let encoded = 0;
   for (const a of project.assets) {
     const blob =
       pendingFiles.get(a.version) ||
       (await readOriginal(a.version)) ||
       (a.source ? await (await fetch(demoUrl(a.source))).blob() : undefined);
     if (!blob) throw new Error(`Original missing: ${a.filename}`);
+    encoded += Math.ceil(blob.size / 3) * 4;
+    if (encoded > portableLimit) throw tooLarge();
     files[a.version] = await blobDataUrl(blob);
   }
-  return new Blob(
+  const result = new Blob(
     [
       JSON.stringify({
         format: "foliq-studio-portable",
@@ -238,13 +243,20 @@ export async function portableBlob(
     ],
     { type: "application/json" },
   );
+  if (result.size > portableLimit) throw tooLarge();
+  return result;
+}
+function tooLarge() {
+  return new Error(
+    "This album is above the 500 MB file limit of this alpha, so it was not saved to a file. Existing files are unchanged.",
+  );
 }
 export async function parsePortable(file: File): Promise<{
   project: Project;
   blobs: Map<string, Blob>;
   urls: Record<string, string>;
 }> {
-  if (file.size > 500 * 1024 * 1024)
+  if (file.size > portableLimit)
     throw new Error(
       "Portable projects above 500 MB are not supported in this alpha.",
     );

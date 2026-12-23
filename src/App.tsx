@@ -1,3 +1,4 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent, PointerEvent, ReactNode } from "react";
 import {
@@ -26,6 +27,8 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  Save,
+  SaveAll,
   Search,
   Settings2,
   ShieldCheck,
@@ -73,6 +76,8 @@ import {
   readSnapshot,
   saveSnapshot,
 } from "./storage.ts";
+import { projectFile, releaseProject, saveProject } from "./project.ts";
+import type { SaveMode } from "./project.ts";
 import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
@@ -80,6 +85,8 @@ import { fullBleedLayout, layoutPresets } from "./layouts.ts";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import type { Workspace } from "./WorkspacePicker.tsx";
 
+// The desktop app saves projects to their own file. The web demo has backups only.
+const desktop = isTauri();
 type View = "editor" | "storyboard" | "preflight" | "retouch";
 type Modal =
   "new" | "settings" | "layouts" | "export" | "about" | "replace" | null;
@@ -408,6 +415,14 @@ export default function App() {
     [preview, setPreview] = useState(false),
     [guides, setGuides] = useState(true),
     [modal, setModal] = useState<Modal>(null);
+  const [savedFile, setSavedFile] = useState<{
+      id: string;
+      name: string;
+      revision: number;
+    } | null>(null),
+    [failedId, setFailedId] = useState(""),
+    [fileSaving, setFileSaving] = useState(false),
+    savingFile = useRef(false);
   const [incoming, setIncoming] = useState<PortableAlbum | null>(null);
   const [saveState, setSaveState] = useState("Opening local album…"),
     [toast, setToast] = useState(""),
@@ -473,6 +488,19 @@ export default function App() {
     savePromise.current = job;
     return job;
   }
+  async function persist(next: Snapshot) {
+    const files = new Map(pendingBlobs.current);
+    try {
+      await queueSave(next, files);
+    } catch (error) {
+      setSaveState("Save failed · download a backup");
+      throw error;
+    }
+    for (const [key, value] of files)
+      if (pendingBlobs.current.get(key) === value)
+        pendingBlobs.current.delete(key);
+    if (latest.current === next) setSaveState("All changes saved");
+  }
   const project = snapshot.project,
     active =
       project.spreads.find((s) => s.id === activeId) || project.spreads[0];
@@ -504,6 +532,33 @@ export default function App() {
     project.spreads.flatMap((s) => s.frames.map((f) => f.assetId)),
   );
   const notify = (message: string) => setToast(message);
+  const file = savedFile?.id === project.id ? savedFile : null;
+  // On desktop only the project file counts as saved, not the recovery copy.
+  const [status, statusDetail] = !desktop
+    ? [saveState, `${saveState} · Offline ready`]
+    : fileSaving
+      ? ["Saving…", "Saving the project file"]
+      : file?.revision === project.revision
+        ? ["Saved", `Saved to ${file.name}`]
+        : failedId === project.id
+          ? [
+              "Save failed",
+              "The project file was not saved. Press ⌘S to retry or ⇧⌘S to choose another file.",
+            ]
+          : saveState.startsWith("Save failed")
+            ? [
+                "Recovery failed",
+                "The recovery copy could not be written. Press ⌘S to save the project to a file.",
+              ]
+            : file
+              ? [
+                  "Unsaved changes",
+                  `Changed since the last save to ${file.name}. Press ⌘S to save.`,
+                ]
+              : [
+                  "Not saved yet",
+                  "This project has no file yet. Press ⌘S to choose one.",
+                ];
   function change(next: Project) {
     const result = revise(latest.current, next);
     latest.current = result;
@@ -551,6 +606,14 @@ export default function App() {
           p = stored ? null : await demoProject();
         const next = stored || { project: p!, past: [], future: [] };
         const loaded = await loadUrls(next);
+        if (desktop) {
+          const { id, revision } = next.project;
+          const file = await projectFile(id).catch(() => null);
+          // A file newer than this copy must never be overwritten by it.
+          if (file && file.revision > revision)
+            await releaseProject().catch(() => {});
+          else if (file) setSavedFile({ id, ...file });
+        }
         latest.current = next;
         setSnapshot(next);
         setUrls(loaded);
@@ -586,18 +649,7 @@ export default function App() {
     setSaveState("Saving changes…");
     const timer = setTimeout(() => {
       saveTimer.current = undefined;
-      const files = new Map(pendingBlobs.current);
-      queueSave(snapshot, files)
-        .then(() => {
-          for (const [key, value] of files)
-            if (pendingBlobs.current.get(key) === value)
-              pendingBlobs.current.delete(key);
-          if (latest.current === snapshot) setSaveState("All changes saved");
-        })
-        .catch((error) => {
-          setSaveState("Save failed · download a backup");
-          notify(errorMessage(error));
-        });
+      persist(snapshot).catch((error) => notify(errorMessage(error)));
     }, 600);
     saveTimer.current = timer;
     return () => clearTimeout(timer);
@@ -623,6 +675,12 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
+      if (desktop && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (!modal && !busy && !e.repeat)
+          void saveToFile(e.shiftKey ? "saveAs" : "save");
+        return;
+      }
       if (
         modal ||
         pageContext ||
@@ -781,6 +839,13 @@ export default function App() {
     setBusy("Opening portable album…");
     try {
       const next = { project: parsed.project, past: [], future: [] };
+      if (desktop) {
+        // Copies of one album share an ID, so the opened copy must choose its
+        // own file instead of inheriting the current one.
+        await releaseProject();
+        setSavedFile(null);
+        setFailedId("");
+      }
       clearTimeout(saveTimer.current);
       await queueSave(next, parsed.blobs);
       pendingBlobs.current.clear();
@@ -793,6 +858,35 @@ export default function App() {
     } catch (error) {
       notify(errorMessage(error));
     } finally {
+      setBusy("");
+    }
+  }
+  async function saveToFile(mode: SaveMode) {
+    if (savingFile.current) return;
+    savingFile.current = true;
+    setFileSaving(true);
+    setBusy("Saving project…");
+    try {
+      // Keep the recovery copy at least as new as the file.
+      clearTimeout(saveTimer.current);
+      await persist(latest.current).catch(() => {});
+      const current = latest.current.project;
+      const data = await portableBlob(current, new Map(pendingBlobs.current));
+      const result = await saveProject(current, data, mode);
+      if (result.status === "cancelled") return;
+      setSavedFile({
+        id: current.id,
+        name: result.name,
+        revision: result.revision,
+      });
+      setFailedId("");
+      notify(`Saved to ${result.name}.`);
+    } catch (error) {
+      setFailedId(latest.current.project.id);
+      notify(errorMessage(error));
+    } finally {
+      savingFile.current = false;
+      setFileSaving(false);
       setBusy("");
     }
   }
@@ -1532,13 +1626,35 @@ export default function App() {
                   <FolderOpen size={16} />
                   Open portable project
                 </button>
+                {desktop && (
+                  <>
+                    <button
+                      role="menuitem"
+                      title="Save project · ⌘S"
+                      onClick={() => void saveToFile("save")}
+                      disabled={!!busy}
+                    >
+                      <Save size={16} />
+                      Save project
+                    </button>
+                    <button
+                      role="menuitem"
+                      title="Save as · ⇧⌘S"
+                      onClick={() => void saveToFile("saveAs")}
+                      disabled={!!busy}
+                    >
+                      <SaveAll size={16} />
+                      Save as…
+                    </button>
+                  </>
+                )}
                 <button
                   role="menuitem"
                   onClick={() => void backup()}
                   disabled={!!busy}
                 >
                   <ArrowDownToLine size={16} />
-                  Download backup
+                  {desktop ? "Save a backup copy" : "Download backup"}
                 </button>
                 <button
                   role="menuitem"
@@ -1562,9 +1678,13 @@ export default function App() {
                 </button>
               </div>
             </details>
-            <div className="save-status" title={`${saveState} · Offline ready`}>
-              <CheckCheck size={13} />
-              <span>{saveState}</span>
+            <div className="save-status" title={statusDetail}>
+              {desktop && status !== "Saved" ? (
+                <CircleAlert size={13} />
+              ) : (
+                <CheckCheck size={13} />
+              )}
+              <span>{status}</span>
             </div>
           </div>
           <div className="mode-tabs header-modes" aria-label="View">
@@ -2967,10 +3087,9 @@ export default function App() {
               <div className="notice">
                 <HardDrive size={18} />
                 <p>
-                  Browser data can be cleared by your browser or operating
-                  system. Download portable backups regularly. The native
-                  desktop shell is scaffolded; native storage, legacy migration
-                  and print color management are still in development.
+                  {desktop
+                    ? "Save your project to a file with ⌘S. Changes since the last save are kept on this device for recovery only. Legacy migration and print color management are still in development."
+                    : "Browser data can be cleared by your browser or operating system. Download portable backups regularly. The native desktop shell is scaffolded; native storage, legacy migration and print color management are still in development."}
                 </p>
               </div>
               <p className="helper">

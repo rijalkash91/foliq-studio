@@ -7,6 +7,7 @@ fn main() {
                 "save_file",
                 "save_project",
                 "release_project",
+                "project_file",
             ])),
     )
     .expect("Unable to prepare the Foliq Studio build");

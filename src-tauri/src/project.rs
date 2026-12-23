@@ -1,6 +1,6 @@
 use crate::save::{choose_target, describe, write_atomic};
 use percent_encoding::percent_decode_str;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -9,15 +9,19 @@ use std::{
 };
 use tauri::{
     ipc::{InvokeBody, Request},
-    State, WebviewWindow,
+    AppHandle, Manager, State, WebviewWindow,
 };
 
 /// Where the open project is saved. Lives only in Rust: the webview is told the
 /// file name, never the path, and cannot ask for a write to a path of its own.
 #[derive(Default)]
-pub struct ProjectSession(Mutex<Option<Destination>>);
+pub struct ProjectSession {
+    current: Mutex<Option<Destination>>,
+    /// Remembers the destination between launches.
+    store: Option<PathBuf>,
+}
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 struct Destination {
     project_id: String,
     target: PathBuf,
@@ -44,6 +48,13 @@ struct Document<'a> {
 pub enum Outcome {
     Saved { name: String, revision: u64 },
     Cancelled,
+}
+
+/// What the webview may know about a destination.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct SavedFile {
+    name: String,
+    revision: u64,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -104,18 +115,98 @@ pub async fn save_project(
 /// Forgets the destination. Call when another project is opened, because copies
 /// of one project share an ID and must not be saved over each other.
 #[tauri::command]
-pub fn release_project(session: State<'_, ProjectSession>) {
-    session.release();
+pub fn release_project(session: State<'_, ProjectSession>) -> Result<(), SaveError> {
+    session.release().map_err(|error| SaveError::io(&error))
+}
+
+/// The file this project was last saved to, if any.
+#[tauri::command]
+pub fn project_file(session: State<'_, ProjectSession>, id: String) -> Option<SavedFile> {
+    session.file(&id)
 }
 
 impl ProjectSession {
-    fn lock(&self) -> MutexGuard<'_, Option<Destination>> {
-        // The destination is replaced in one step, so it is valid even after a panic.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    pub fn load(app: &AppHandle) -> Self {
+        match app.path().app_data_dir() {
+            Ok(folder) => Self::open(folder.join("project-session.json")),
+            Err(_) => Self::default(),
+        }
     }
 
-    fn release(&self) {
-        *self.lock() = None;
+    /// A missing or unreadable record only means the next save asks again.
+    fn open(store: PathBuf) -> Self {
+        let current = fs::read(&store)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok());
+        Self {
+            current: Mutex::new(current),
+            store: Some(store),
+        }
+    }
+
+    fn file(&self, project_id: &str) -> Option<SavedFile> {
+        self.lock()
+            .as_ref()
+            .filter(|current| current.project_id == project_id)
+            .map(|current| SavedFile {
+                name: file_name(&current.target),
+                revision: current.revision,
+            })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Destination>> {
+        // The destination is replaced in one step, so it is valid even after a panic.
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn release(&self) -> io::Result<()> {
+        let mut current = self.lock();
+        *current = None;
+        self.forget()
+    }
+
+    fn forget(&self) -> io::Result<()> {
+        match self.store.as_ref().map(fs::remove_file) {
+            Some(Err(error)) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
+    fn remember(&self, destination: &Destination) -> io::Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        if let Some(folder) = store.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        write_atomic(store, &serde_json::to_vec(destination)?)
+    }
+
+    /// The destination changes only after the project file is on disk.
+    fn write(
+        &self,
+        current: &mut Option<Destination>,
+        document: &Document,
+        target: PathBuf,
+    ) -> Result<Outcome, SaveError> {
+        write_atomic(&target, document.data).map_err(|error| SaveError::io(&error))?;
+        let destination = Destination {
+            project_id: document.project_id.into(),
+            stamp: stamp(&target).ok(),
+            target,
+            revision: document.revision,
+        };
+        // The project itself is saved, so a failure here is not a failed save:
+        // the next launch simply asks for the file again.
+        if self.remember(&destination).is_err() {
+            let _ = self.forget();
+        }
+        let name = file_name(&destination.target);
+        *current = Some(destination);
+        Ok(Outcome::Saved {
+            name,
+            revision: document.revision,
+        })
     }
 
     /// The lock is held for each whole write, so saves never overlap. It is not
@@ -135,7 +226,7 @@ impl ProjectSession {
             if let Some(current) = known {
                 check_revision(&current, document)?;
                 check_unchanged(&current)?;
-                return write(&mut session, document, current.target);
+                return self.write(&mut session, document, current.target);
             }
         }
         let Some(target) = choose()? else {
@@ -148,31 +239,14 @@ impl ProjectSession {
         {
             check_revision(current, document)?;
         }
-        write(&mut session, document, target)
+        self.write(&mut session, document, target)
     }
 }
 
-/// The destination changes only after the file is on disk.
-fn write(
-    session: &mut Option<Destination>,
-    document: &Document,
-    target: PathBuf,
-) -> Result<Outcome, SaveError> {
-    write_atomic(&target, document.data).map_err(|error| SaveError::io(&error))?;
-    let name = target
-        .file_name()
+fn file_name(path: &Path) -> String {
+    path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    *session = Some(Destination {
-        project_id: document.project_id.into(),
-        stamp: stamp(&target).ok(),
-        target,
-        revision: document.revision,
-    });
-    Ok(Outcome::Saved {
-        name,
-        revision: document.revision,
-    })
+        .unwrap_or_default()
 }
 
 fn check_revision(current: &Destination, document: &Document) -> Result<(), SaveError> {
@@ -387,7 +461,7 @@ mod tests {
             .unwrap();
         assert_eq!(fs::read(&first).unwrap(), b"two");
 
-        session.release();
+        session.release().unwrap();
         // A reopened copy may carry the same ID and a lower revision.
         let copy = document("b", 1, b"copy");
         assert_eq!(
@@ -416,6 +490,61 @@ mod tests {
         });
         assert_eq!(fs::read(&target).unwrap(), b"20");
         assert_eq!(names(&folder), ["Album.foliq"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_destination_survives_a_restart_until_released() {
+        let folder = folder("project-restart");
+        let (target, store) = (folder.join("Album.foliq"), folder.join("app/session.json"));
+        let launch = || ProjectSession::open(store.clone());
+        assert_eq!(launch().file("a"), None);
+        launch()
+            .save(&document("a", 2, b"two"), Mode::Save, || {
+                Ok(Some(target.clone()))
+            })
+            .unwrap();
+
+        let session = launch();
+        assert_eq!(
+            session.file("a"),
+            Some(SavedFile {
+                name: "Album.foliq".into(),
+                revision: 2
+            })
+        );
+        assert_eq!(session.file("b"), None);
+        session
+            .save(&document("a", 3, b"three"), Mode::Save, no_dialog)
+            .unwrap();
+
+        // A change made while Foliq was closed is still noticed.
+        fs::write(&target, b"edited elsewhere").unwrap();
+        let edit = document("a", 4, b"four");
+        assert_eq!(code(launch().save(&edit, Mode::Save, no_dialog)), "changed");
+
+        launch().release().unwrap();
+        assert_eq!(launch().file("a"), None);
+        fs::write(&store, b"{ damaged").unwrap();
+        assert_eq!(launch().file("a"), None);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_save_succeeds_even_if_the_destination_cannot_be_remembered() {
+        let folder = folder("project-forgetful");
+        let target = folder.join("Album.foliq");
+        fs::write(folder.join("blocked"), b"a file, not a folder").unwrap();
+        let session = ProjectSession::open(folder.join("blocked/session.json"));
+        session
+            .save(&document("a", 2, b"two"), Mode::Save, || {
+                Ok(Some(target.clone()))
+            })
+            .unwrap();
+        session
+            .save(&document("a", 3, b"three"), Mode::Save, no_dialog)
+            .unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"three");
         fs::remove_dir_all(folder).unwrap();
     }
 

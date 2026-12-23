@@ -51,6 +51,13 @@ export async function saveProject(
   }
 }
 
+/** The file this project was last saved to, or null if it has none. */
+export async function projectFile(
+  id: string,
+): Promise<{ name: string; revision: number } | null> {
+  return invoke("project_file", { id });
+}
+
 /** Forgets the current file. Call whenever a different project is opened. */
 export async function releaseProject(): Promise<void> {
   await invoke("release_project");

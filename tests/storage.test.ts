@@ -2,7 +2,12 @@ import "fake-indexeddb/auto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { blankProject } from "../src/model.ts";
-import { saveSnapshot, readSnapshot, readOriginal } from "../src/storage.ts";
+import {
+  portableBlob,
+  readOriginal,
+  readSnapshot,
+  saveSnapshot,
+} from "../src/storage.ts";
 test("document, undo history, and original are saved together and recover intact", async () => {
   const p = blankProject(),
     past = blankProject("Previous"),
@@ -26,4 +31,25 @@ test("failed original write aborts the entire document transaction", async () =>
   ]);
   await assert.rejects(() => saveSnapshot(next, files));
   assert.deepEqual(await readSnapshot(), before);
+});
+test("an album too large to reopen is refused before it is written", async () => {
+  const project = blankProject();
+  project.assets = [
+    {
+      id: "a",
+      version: "large",
+      filename: "large.jpg",
+      path: "large.jpg",
+      width: 1,
+      height: 1,
+      bytes: 1,
+      fingerprint: "large",
+      review: false,
+    },
+  ];
+  // 400 MB of photos becomes more than 500 MB once encoded.
+  const large = { size: 400 * 1024 * 1024 } as Blob;
+  await assert.rejects(portableBlob(project, new Map([["large", large]])), {
+    message: /above the 500 MB file limit/,
+  });
 });
