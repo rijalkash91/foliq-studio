@@ -11,6 +11,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  CircleHelp,
   Copy,
   Download,
   FileCheck2,
@@ -41,6 +42,7 @@ import {
   X,
   Star,
   Eraser,
+  Eye,
   BookOpen,
 } from "lucide-react";
 import type {
@@ -1298,6 +1300,16 @@ export default function App() {
           <Eraser size={17} />
           <span>Clear</span>
         </button>
+        <span className="dock-divider" />
+        <button
+          className="toolbar-text"
+          title="Create spreads from selected or unused photos"
+          onClick={autoDesign}
+          disabled={preview || !!busy}
+        >
+          <Sparkles size={16} />
+          <span>Auto design</span>
+        </button>
       </div>
     </div>
   );
@@ -1502,99 +1514,13 @@ export default function App() {
         hidden
         onChange={(e) => void importFiles(e.target.files, true)}
       />
-      <aside className="sidebar" aria-label="Studio navigation">
-        <a
-          href="#"
-          className="rail-brand"
-          aria-label="Foliq Studio"
-          onClick={(e) => {
-            e.preventDefault();
-            setView("editor");
-          }}
-        >
-          <Leaf size={29} />
-        </a>
-        <nav>
-          {(
-            [
-              {
-                key: "editor",
-                label: "Editor",
-                name: "Album editor",
-                icon: <Images size={22} />,
-              },
-              {
-                key: "storyboard",
-                label: "Spreads",
-                name: "Storyboard",
-                icon: <BookOpen size={22} />,
-              },
-              {
-                key: "preflight",
-                label: "Preflight",
-                name: "Preflight",
-                icon: <ShieldCheck size={22} />,
-              },
-              {
-                key: "retouch",
-                label: "Retouch",
-                name: "Retouch list",
-                icon: <FileImage size={22} />,
-              },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.key}
-              aria-label={item.name}
-              title={item.name}
-              aria-current={view === item.key ? "page" : undefined}
-              className={view === item.key ? "active" : ""}
-              onClick={() => {
-                setView(item.key);
-                setPreview(false);
-              }}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-              {item.key === "preflight" && warnings.length > 0 && (
-                <small className="nav-count">{warnings.length}</small>
-              )}
-            </button>
-          ))}
-          <button
-            title="Layout browser"
-            aria-label="Layout browser"
-            disabled={!active?.frames.length || preview || active.locked}
-            onClick={() => setModal("layouts")}
-          >
-            <Grid2X2 size={22} />
-            <span>Layouts</span>
-          </button>
-        </nav>
-        <div className="rail-bottom">
-          <button
-            title="Album settings"
-            aria-label="Album settings"
-            disabled={preview}
-            onClick={() => openForm("settings")}
-          >
-            <Settings2 size={22} />
-            <span>Settings</span>
-          </button>
-          <button
-            title="Help and local storage"
-            aria-label="Help and local storage"
-            onClick={() => setModal("about")}
-          >
-            <HardDrive size={20} />
-            <span>Help</span>
-          </button>
-        </div>
-      </aside>
       <main className="main">
         <header className="app-header">
           <div className="header-project">
-            <strong className="header-brand">Foliq</strong>
+            <strong className="header-brand">
+              <Leaf size={22} aria-hidden="true" />
+              Foliq
+            </strong>
             <details
               className="project-file-menu"
               ref={fileMenu}
@@ -1664,18 +1590,6 @@ export default function App() {
                   <Settings2 size={16} />
                   Album settings
                 </button>
-                <button
-                  role="menuitem"
-                  onClick={autoDesign}
-                  disabled={preview || !!busy}
-                >
-                  <Sparkles size={16} />
-                  Auto design
-                </button>
-                <button role="menuitem" onClick={() => setModal("about")}>
-                  <HardDrive size={16} />
-                  Help and storage
-                </button>
               </div>
             </details>
             <div className="save-status" title={statusDetail}>
@@ -1687,39 +1601,38 @@ export default function App() {
               <span>{status}</span>
             </div>
           </div>
-          <div className="mode-tabs header-modes" aria-label="View">
-            <button
-              className={view === "editor" && !preview ? "active" : ""}
-              onClick={() => {
-                setView("editor");
-                setPreview(false);
-              }}
-              aria-label="Design"
-            >
-              <LayoutTemplate size={15} />
-              Editor
-            </button>
-            <button
-              className={view === "storyboard" ? "active" : ""}
-              onClick={() => {
-                setView("storyboard");
-                setPreview(false);
-              }}
-            >
-              <Grid2X2 size={15} />
-              Storyboard
-            </button>
-            <button
-              className={preview ? "active" : ""}
-              onClick={() => {
-                setView("editor");
-                setPreview(true);
-              }}
-            >
-              <FileImage size={15} />
-              Preview
-            </button>
-          </div>
+          <nav className="mode-tabs header-modes" aria-label="Main navigation">
+            {(
+              [
+                ["editor", "Editor", <LayoutTemplate size={15} />],
+                ["storyboard", "Storyboard", <BookOpen size={15} />],
+                ["preflight", "Preflight", <ShieldCheck size={15} />],
+                ["retouch", "Retouch", <FileImage size={15} />],
+              ] as const
+            ).map(([key, label, icon]) => (
+              <button
+                key={key}
+                aria-label={label}
+                aria-current={view === key ? "page" : undefined}
+                className={view === key ? "active" : ""}
+                title={
+                  key === "preflight" && warnings.length
+                    ? `Preflight · ${warnings.length} to review`
+                    : label
+                }
+                onClick={() => {
+                  setView(key);
+                  setPreview(false);
+                }}
+              >
+                {icon}
+                {label}
+                {key === "preflight" && warnings.length > 0 && (
+                  <small className="nav-count">{warnings.length}</small>
+                )}
+              </button>
+            ))}
+          </nav>
           <div className="header-tools">
             {buttonIcon(
               <Undo2 size={18} />,
@@ -1741,6 +1654,14 @@ export default function App() {
                 : "Switch to light theme",
               () => setTheme(theme === "light" ? "dark" : "light"),
             )}
+            <button
+              className="icon-button header-help"
+              aria-label="Help and storage"
+              title="Help and storage"
+              onClick={() => setModal("about")}
+            >
+              <CircleHelp size={18} />
+            </button>
             <WorkspacePicker value={workspace} onChange={setWorkspace} />
             <button
               className="button primary header-export"
@@ -1784,6 +1705,17 @@ export default function App() {
                       )}
                     </div>
                     <div className="stage-tools">
+                      <button
+                        className={`stage-preview ${preview ? "active" : ""}`}
+                        aria-label="Preview"
+                        aria-pressed={preview}
+                        title={preview ? "Back to editing · Esc" : "Preview"}
+                        disabled={!active}
+                        onClick={() => setPreview(!preview)}
+                      >
+                        <Eye size={15} />
+                        <span>Preview</span>
+                      </button>
                       <button
                         className="stage-size"
                         disabled={preview}
@@ -2227,12 +2159,6 @@ export default function App() {
                     Spreads <b>{project.spreads.length}</b>
                   </span>
                   <div>
-                    <button
-                      className="text-button"
-                      onClick={() => setView("storyboard")}
-                    >
-                      <Grid2X2 size={13} /> Storyboard
-                    </button>
                     <button
                       className="text-button"
                       onClick={addSpread}

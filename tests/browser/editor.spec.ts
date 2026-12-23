@@ -64,7 +64,7 @@ test("opens an offline demo and switches workspaces without changing the documen
   await page.getByRole("button", { name: "Switch to light theme" }).click();
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(page.locator(".canvas-stage .interactive")).toHaveCount(0);
-  await page.getByRole("button", { name: "Design", exact: true }).click();
+  await page.getByRole("button", { name: "Editor", exact: true }).click();
   expect((await snapshot(page)).project).toEqual(before.project);
   expect(remote).toEqual([]);
   await page.screenshot({
@@ -209,7 +209,7 @@ test("retouch preserves every crop for matching proportions and flags changed pr
     s.frames.filter((f: any) => f.assetId === "demo-2"),
   );
   expect(usages.length).toBeGreaterThan(1);
-  await page.getByRole("button", { name: "Retouch list", exact: true }).click();
+  await page.getByRole("button", { name: "Retouch", exact: true }).click();
   await page
     .locator(".table-row")
     .filter({ hasText: "AJ_0003.jpg" })
@@ -320,9 +320,7 @@ test("dialog typing retains keyboard focus and preview ignores document shortcut
   page,
 }) => {
   const before = await snapshot(page);
-  await page
-    .getByRole("button", { name: "Album settings", exact: true })
-    .click();
+  await fileAction(page, "Album settings");
   const name = page.getByLabel("Album name", { exact: true });
   await name.clear();
   await name.pressSequentially("A typed album", { delay: 20 });

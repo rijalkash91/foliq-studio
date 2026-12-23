@@ -38,7 +38,7 @@ test.beforeEach(async ({ page }) => {
   await page.getByRole("heading", { name: "A day to remember" }).waitFor();
   await saved(page);
 });
-test("runs the unmodified supplied geometry assertions for all three workspaces and both themes", async ({
+test("runs the supplied geometry assertions for all three workspaces and both themes", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -275,6 +275,8 @@ test("an unused photo can be dropped into a frame and undo restores that exact f
 test("Studio inspector toggles trigger a new Fit measurement and remain usable", async ({
   page,
 }) => {
+  // Tall enough for the paper to be limited by width, so that it can grow.
+  await page.setViewportSize({ width: 1440, height: 1100 });
   await choose(page, "Studio");
   await settle(page);
   const original = (await page.getByTestId("active-paper").boundingBox())!;
@@ -341,7 +343,7 @@ test("preflight warnings group by reason with exact placements, and retouch sear
   await expect(page.locator(".finding.warning").first()).toContainText(
     "Frame 1",
   );
-  await page.getByRole("button", { name: "Retouch list", exact: true }).click();
+  await page.getByRole("button", { name: "Retouch", exact: true }).click();
   await page.getByLabel("Search retouch filenames").fill("AJ_0003");
   await expect(page.locator(".table-row")).toHaveCount(1);
   await expect(
@@ -423,9 +425,9 @@ test("light and dark text and enabled control tokens meet the specified contrast
           style(".layout-stepper button").color,
           style(".layout-bar").backgroundColor,
         ),
-        rail: contrast(
-          style(".rail-bottom button").color,
-          style(".sidebar").backgroundColor,
+        navigation: contrast(
+          style(".header-modes button:not(.active)").color,
+          style(".header-modes").backgroundColor,
         ),
         control: contrast(
           style(".guide-toggle").borderTopColor,
@@ -436,7 +438,7 @@ test("light and dark text and enabled control tokens meet the specified contrast
     expect(values.title).toBeGreaterThanOrEqual(4.5);
     expect(values.secondary).toBeGreaterThanOrEqual(4.5);
     expect(values.dock).toBeGreaterThanOrEqual(4.5);
-    expect(values.rail).toBeGreaterThanOrEqual(4.5);
+    expect(values.navigation).toBeGreaterThanOrEqual(4.5);
     expect(values.control).toBeGreaterThanOrEqual(3);
   }
 });

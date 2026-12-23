@@ -118,15 +118,6 @@ input[type="number"] {
   display: flex;
   overflow: hidden;
 }
-.sidebar {
-  width: 224px;
-  flex-shrink: 0;
-  background: #163e30;
-  color: #c0cfc2;
-  padding: 32px 17px 16px;
-  display: flex;
-  flex-direction: column;
-}
 .brand {
   display: flex;
   gap: 11px;
@@ -226,29 +217,6 @@ input[type="number"] {
 .album-switch > svg {
   color: #8ba58f;
 }
-.sidebar nav {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.sidebar nav button {
-  display: flex;
-  align-items: center;
-  padding: 12px 14px;
-  gap: 11px;
-  border-radius: 6px;
-  color: #adc1b1;
-  font-size: 11px;
-  font-weight: 450;
-}
-.sidebar nav button.active {
-  background: #d0dfb3;
-  color: #1e402c;
-  font-weight: 600;
-}
-.sidebar nav button:hover:not(.active) {
-  background: #224b39;
-}
 .nav-count {
   margin-left: auto;
   background: #365a40;
@@ -256,39 +224,6 @@ input[type="number"] {
   border-radius: 4px;
   font-size: 9px;
   padding: 2px 5px;
-}
-.nav-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #3b6142;
-  margin-left: auto;
-}
-.sidebar-divider {
-  height: 1px;
-  background: #335340;
-  margin: 25px 10px 17px;
-}
-.sidebar-actions {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.sidebar-actions button {
-  font-size: 10px;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 14px;
-  color: #a9beae;
-  border-radius: 6px;
-}
-.sidebar-actions button:hover {
-  background: #234b39;
-}
-.sidebar-bottom {
-  margin-top: auto;
 }
 .offline-card {
   margin: 35px 2px 23px;
@@ -322,27 +257,6 @@ input[type="number"] {
   color: #79996c;
   margin-left: auto;
   width: 13px;
-}
-.sidebar-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 15px 3px 0;
-  border-top: 1px solid #335340;
-}
-.sidebar-foot > button:first-child {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  text-align: left;
-  font-size: 10px;
-  color: #d9e4d2;
-}
-.sidebar-foot small {
-  display: block;
-  font-size: 8px;
-  color: #89a08c;
-  margin-top: 4px;
 }
 .avatar {
   background: #3a5a41;
@@ -1969,9 +1883,6 @@ input[type="number"] {
   --shadow: 0 8px 26px #00000015;
   color-scheme: dark;
 }
-.app:where([data-theme="dark"] *) .sidebar {
-  background: #123527;
-}
 [data-theme="dark"] .offline-tag {
   background: #2a3727;
   border-color: #3c4d31;
@@ -2042,9 +1953,6 @@ input[type="number"] {
   color: #bbd5a0;
 }
 @media (min-width: 1600px) {
-  .sidebar {
-    width: 238px;
-  }
   .asset-panel {
     width: 238px;
   }
@@ -2081,18 +1989,11 @@ input[type="number"] {
   .canvas-caption {
     height: 58px;
   }
-  .sidebar nav button {
-    font-size: 12px;
-  }
   .brand {
     padding-top: 4px;
   }
 }
 @media (max-width: 1190px) {
-  .sidebar {
-    width: 184px;
-    padding: 25px 11px 12px;
-  }
   .brand {
     padding-left: 10px;
     padding-bottom: 30px;
@@ -2109,16 +2010,6 @@ input[type="number"] {
   }
   .album-switch > svg {
     display: none;
-  }
-  .sidebar nav button {
-    padding: 11px;
-    gap: 8px;
-    font-size: 10px;
-  }
-  .sidebar-actions button {
-    font-size: 9px;
-    padding: 9px;
-    gap: 8px;
   }
   .offline-card {
     padding: 12px 7px;
@@ -2228,10 +2119,6 @@ input[type="number"] {
   }
 }
 @media (max-width: 960px) {
-  .sidebar {
-    width: 66px;
-    padding: 25px 8px 15px;
-  }
   .brand {
     padding: 0 3px 32px;
   }
@@ -2242,27 +2129,8 @@ input[type="number"] {
   .brand > span:last-child,
   .studio-label,
   .album-switch,
-  .sidebar nav button > span,
-  .sidebar nav button > small,
-  .sidebar-divider,
-  .sidebar-actions,
-  .offline-card,
-  .sidebar-foot > button:first-child {
+  .offline-card {
     display: none;
-  }
-  .sidebar nav button {
-    justify-content: center;
-    padding: 13px;
-  }
-  .sidebar-bottom {
-    display: flex;
-    justify-content: center;
-  }
-  .sidebar-foot {
-    border: 0;
-  }
-  .sidebar nav {
-    gap: 10px;
   }
   .project-heading {
     height: 115px;
@@ -2631,9 +2499,6 @@ input[type="number"] {
   }
   .canvas-wrap {
     padding: 6px 0 13px;
-  }
-  .sidebar {
-    padding-top: 25px;
   }
   .brand {
     padding-bottom: 30px;

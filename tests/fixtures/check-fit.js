@@ -1,6 +1,7 @@
 // Local visual QA only. Run once per workspace at 1440 x 900 in Fit.
 (() => {
-  const widths = {Essentials:976, Studio:848, Focus:1220};
+  // Targets since the navigation sidebar was removed (before: 976, 848, 1220).
+  const widths = {Essentials:994, Studio:926, Focus:1266};
   const mode = prompt("Current workspace (Essentials, Studio or Focus)", "Essentials");
   if (!Object.hasOwn(widths,mode)) throw Error("Unknown workspace");
   if (innerWidth !== 1440 || innerHeight !== 900) throw Error("Set viewport to 1440 x 900 CSS pixels");
