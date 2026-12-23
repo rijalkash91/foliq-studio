@@ -1,4 +1,5 @@
 mod close;
+pub mod photos;
 mod project;
 mod save;
 
@@ -8,9 +9,11 @@ use tauri::Manager;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .register_asynchronous_uri_scheme_protocol(photos::SCHEME, photos::respond)
         .setup(|app| {
             app.manage(project::ProjectSession::load(app.handle()));
             app.manage(close::CloseGuard::default());
+            app.manage(photos::Photos::default());
             #[cfg(target_os = "macos")]
             if !close::macos::install(app.handle()) {
                 eprintln!("Quit cannot ask about unsaved work");

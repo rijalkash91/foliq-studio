@@ -43,10 +43,24 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `src/close.ts` reports unsaved work with `set_unsaved`. `src-tauri/src/close.rs` holds a close request back only while that is true, so a webview that failed to start cannot trap the user.
 - Tauri has no event for ⌘Q, the Dock or logging out. `close::macos::install` adds `applicationShouldTerminate:` to the app delegate through `objc2`, which Tauri already used. Check this again when Tauri or tao is upgraded.
 
+## V0.3.2 Linked originals (in progress)
+
+Approved plan: a JSON project file with a new format version that holds the design and links to the photographs, not their bytes. Old portable files stay readable and are never overwritten with the new format.
+
+- **a. Show and export from disk: done, not yet used by the editor.** `src-tauri/src/photos.rs` serves a linked photograph as `foliq-photo://localhost/<id>`. It only reads, refuses files that changed or are not JPEG, PNG or WebP, and never tells the webview a path.
+- b. Format and fixtures: old files, missing, changed, same names, moved folder.
+- c. Import, Save and Open with links; Missing and Changed states; blocked export.
+- d. Convert an old project; its photographs are copied beside the new project.
+
+Decisions by the owner: photographs from old projects are copied, a photograph overwritten by Lightroom is marked Changed until Refresh, and the extension stays `.foliq`.
+
+Finding for c: WebKit shows a linked photograph but refuses to export a canvas containing it (`SecurityError`) unless the image is loaded with `crossOrigin = "anonymous"`. `readImage` must set that for `foliq-photo:` URLs. An image already on screen can stay visible after its file changes, so Missing and Changed must be checked in Rust and not guessed from image errors.
+
 ## Run and check
 
 - Rust is outside `~/.cargo`: on the owner's Mac, source `foliq-mac-toolchain/env.sh` beside this checkout first.
 - `npm test`, `npx playwright test`, `cargo test --lib` in `src-tauri`, `npm run tauri -- build --no-bundle`.
+- `src-tauri/examples/photo_check.rs` checks linked photographs in the real macOS WebKit. The command is at the top of the file.
 
 ## Known limits
 
