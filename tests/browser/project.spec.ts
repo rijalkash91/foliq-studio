@@ -14,6 +14,8 @@ type Native = {
   opens: ({ name: string; text: string } | null)[];
   opened: number;
   pending: string | null;
+  unsaved: boolean;
+  quits: number;
 };
 const native = (page: Page) =>
   page.evaluate(
@@ -49,9 +51,18 @@ test.beforeEach(async ({ page }) => {
           opens: [],
           opened: 0,
           pending: null,
+          unsaved: false,
+          quits: 0,
         }),
       );
     localStorage.setItem("foliq-workspace", "studio");
+    // The window asks to close; Rust only forwards this while work is unsaved.
+    const listeners: (() => void)[] = [];
+    scope.requestClose = () => {
+      const state = JSON.parse(localStorage.getItem("native")!) as Native;
+      if (state.unsaved) listeners.forEach((listener) => listener());
+      return state.unsaved;
+    };
     const invoke = async (
       command: string,
       data: any,
@@ -62,6 +73,19 @@ test.beforeEach(async ({ page }) => {
         localStorage.setItem("native", JSON.stringify(state));
         return value;
       };
+      if (command === "plugin:event|listen") {
+        listeners.push(data.handler);
+        return listeners.length;
+      }
+      if (command === "plugin:event|unlisten") return;
+      if (command === "set_unsaved") {
+        state.unsaved = data.unsaved;
+        return done(undefined);
+      }
+      if (command === "quit_app") {
+        state.quits++;
+        return done(undefined);
+      }
       if (command === "project_file")
         return state.file?.id === data.id ? state.file : null;
       if (command === "release_project") {
@@ -105,7 +129,11 @@ test.beforeEach(async ({ page }) => {
       state.saves.push({ mode, revision, name });
       return done({ status: "saved", name, revision });
     };
-    scope.__TAURI_INTERNALS__ = { invoke };
+    scope.__TAURI_INTERNALS__ = {
+      invoke,
+      transformCallback: (callback: unknown) => callback,
+    };
+    scope.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
   });
   await page.goto("/");
   await expect(
@@ -415,4 +443,91 @@ test("a file newer than the recovered album is not overwritten", async ({
   await page.reload();
   await expect(status(page)).toHaveText("Not saved yet");
   expect((await native(page)).file).toBeNull();
+});
+
+/** Returns whether the app was held open to ask. */
+const requestClose = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { requestClose: () => boolean }).requestClose(),
+  );
+const unsaved = async (page: Page) => (await native(page)).unsaved;
+const quits = async (page: Page) => (await native(page)).quits;
+const failStorage = (page: Page) =>
+  page.evaluate(() => {
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    };
+  });
+
+test("quitting never asks about untouched or saved work", async ({ page }) => {
+  await expect.poll(() => unsaved(page)).toBe(false);
+  await rename(page, "Edited");
+  await expect.poll(() => unsaved(page)).toBe(true);
+  await save(page, "Wedding.foliq");
+  await expect.poll(() => unsaved(page)).toBe(false);
+  await page.reload();
+  await expect(status(page)).toHaveText("Saved");
+  await expect.poll(() => unsaved(page)).toBe(false);
+  await rename(page, "Edited later");
+  await expect.poll(() => unsaved(page)).toBe(true);
+  // Still true once autosave has written only the recovery copy.
+  await page.waitForTimeout(900);
+  expect(await unsaved(page)).toBe(true);
+});
+
+test("quitting with unsaved work asks: Cancel stays, Save writes the file and quits", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await rename(page, "Edited");
+  await expect.poll(() => unsaved(page)).toBe(true);
+  expect(await requestClose(page)).toBe(true);
+  await expect(dialog(page)).toContainText("Wedding.foliq does not contain");
+  await requestClose(page);
+  await expect(dialog(page)).toHaveCount(1);
+  await answer(page, "Cancel");
+  await expect(dialog(page)).toHaveCount(0);
+  expect(await quits(page)).toBe(0);
+
+  await requestClose(page);
+  await setNative(page, {
+    error: { code: "failed", message: "The disk is full." },
+  });
+  await answer(page, "Save");
+  await expect(page.locator(".toast")).toContainText("The disk is full.");
+  await expect(dialog(page)).toBeVisible();
+  expect(await quits(page)).toBe(0);
+  await setNative(page, { error: null });
+  await answer(page, "Save");
+  await expect.poll(() => quits(page)).toBe(1);
+  expect((await native(page)).saves).toHaveLength(2);
+});
+
+test("quitting without saving keeps the very latest edit for the next launch", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await rename(page, "Edited just before quitting");
+  await expect.poll(() => unsaved(page)).toBe(true);
+  await requestClose(page);
+  await expect(dialog(page)).toContainText("Foliq keeps this work on this Mac");
+  await answer(page, "Quit without saving");
+  await expect.poll(() => quits(page)).toBe(1);
+  expect((await native(page)).saves).toHaveLength(1);
+  await page.reload();
+  await expect(page.getByLabel("Spread name")).toHaveValue(
+    "Edited just before quitting",
+  );
+  await expect(status(page)).toHaveText("Unsaved changes");
+});
+
+test("quitting warns when the recovery copy cannot be written either", async ({
+  page,
+}) => {
+  await rename(page, "Edited");
+  await failStorage(page);
+  await expect.poll(() => unsaved(page)).toBe(true);
+  await requestClose(page);
+  await expect(dialog(page)).toContainText("your changes will be lost");
+  expect(await quits(page)).toBe(0);
 });

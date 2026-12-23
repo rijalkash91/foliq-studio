@@ -10,6 +10,8 @@ fn main() {
                 "adopt_project",
                 "release_project",
                 "project_file",
+                "set_unsaved",
+                "quit_app",
             ])),
     )
     .expect("Unable to prepare the Foliq Studio build");

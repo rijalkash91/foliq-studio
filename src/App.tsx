@@ -86,6 +86,7 @@ import {
   saveProject,
 } from "./project.ts";
 import type { SaveMode } from "./project.ts";
+import { onCloseRequested, quitApp, reportUnsaved } from "./close.ts";
 import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
@@ -438,7 +439,11 @@ export default function App() {
     [failedId, setFailedId] = useState(""),
     [fileSaving, setFileSaving] = useState(false),
     savingFile = useRef(false),
-    [switchTo, setSwitchTo] = useState<"new" | "open">("open"),
+    [switchTo, setSwitchTo] = useState<"new" | "open" | "quit">("open"),
+    [recovered, setRecovered] = useState(true),
+    [guarding, setGuarding] = useState(false),
+    closing = useRef(false),
+    closeRequest = useRef(() => {}),
     [opening, setOpening] = useState(false);
   const [incoming, setIncoming] = useState<PortableAlbum | null>(null);
   const [saveState, setSaveState] = useState("Opening local album…"),
@@ -693,6 +698,34 @@ export default function App() {
     window.addEventListener("beforeunload", onBefore);
     return () => window.removeEventListener("beforeunload", onBefore);
   }, [saveState]);
+  // An untouched project without a file is complete in the recovery copy.
+  const unsaved = file
+    ? file.revision !== project.revision
+    : snapshot.past.length > 0 || snapshot.future.length > 0;
+  const holdClose =
+    guarding && ready && (unsaved || saveState === "Saving changes…");
+  useEffect(() => {
+    closeRequest.current = () => void requestClose();
+  });
+  useEffect(() => {
+    if (!desktop) return;
+    let stop = () => {},
+      active = true;
+    onCloseRequested(() => closeRequest.current())
+      .then((unlisten) => {
+        if (!active) return unlisten();
+        stop = unlisten;
+        setGuarding(true);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop();
+    };
+  }, []);
+  useEffect(() => {
+    if (desktop) void reportUnsaved(holdClose).catch(() => {});
+  }, [holdClose]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
@@ -865,8 +898,33 @@ export default function App() {
     setSwitchTo(to);
     setModal("unsaved");
   }
-  function continueSwitch(to: "new" | "open") {
+  async function requestClose() {
+    if (closing.current || (modal === "unsaved" && switchTo === "quit")) return;
+    if (busy) {
+      notify("Foliq is still working. Quit again when it has finished.");
+      return;
+    }
+    closing.current = true;
+    clearTimeout(saveTimer.current);
+    const safe = await persist(latest.current).then(
+      () => true,
+      () => false,
+    );
+    closing.current = false;
+    if (!unsaved && (safe || file)) {
+      continueSwitch("quit");
+      return;
+    }
+    setRecovered(safe);
+    setSwitchTo("quit");
+    setModal("unsaved");
+  }
+  function continueSwitch(to: "new" | "open" | "quit") {
     setModal(null);
+    if (to === "quit") {
+      void quitApp().catch((error) => notify(errorMessage(error)));
+      return;
+    }
     if (to === "new") openForm("new");
     else void openProject();
   }
@@ -3066,9 +3124,11 @@ export default function App() {
                 {file
                   ? `${file.name} does not contain your latest changes.`
                   : "This project has not been saved to a file yet."}{" "}
-                Your changes will be lost if you don’t save before{" "}
-                {switchTo === "new" ? "starting a new" : "opening another"}{" "}
-                project.
+                {switchTo !== "quit"
+                  ? `Your changes will be lost if you don’t save before ${switchTo === "new" ? "starting a new" : "opening another"} project.`
+                  : recovered
+                    ? "If you quit without saving, Foliq keeps this work on this Mac and shows it when you open the app again."
+                    : "The recovery copy could not be written, so your changes will be lost if you quit without saving."}
               </p>
               <div className="modal-actions">
                 <button
@@ -3083,7 +3143,7 @@ export default function App() {
                   disabled={!!busy}
                   onClick={() => continueSwitch(switchTo)}
                 >
-                  Don’t save
+                  {switchTo === "quit" ? "Quit without saving" : "Don’t save"}
                 </button>
                 <button
                   className="button primary"
