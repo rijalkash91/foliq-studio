@@ -127,14 +127,39 @@ test("imports managed originals and carries them through portable backup and res
     page.getByRole("heading", { name: "A fresh start" }),
   ).toBeVisible();
   await saved(page);
-  await page
-    .locator("input[type=file]")
-    .nth(1)
-    .setInputFiles({
-      name: "test.foliq",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(portable)),
-    });
+  const open = () =>
+    page
+      .locator("input[type=file]")
+      .nth(1)
+      .setInputFiles({
+        name: "test.foliq",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(portable)),
+      });
+  const dialog = page.getByRole("dialog", {
+    name: "Replace the current album?",
+  });
+  const before = await snapshot(page);
+
+  // Cancel and Escape both keep the album and its undo history.
+  await open();
+  await expect(dialog).toContainText("A fresh start");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await open();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await snapshot(page)).toEqual(before);
+
+  // The current album can be backed up without leaving the dialog.
+  await open();
+  const currentBackup = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Save backup" }).click();
+  expect((await currentBackup).suggestedFilename()).toBe("A fresh start.foliq");
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByRole("button", { name: "Replace album" }).click();
   await expect(
     page.getByRole("heading", { name: "A day to remember" }),
   ).toBeVisible();

@@ -81,7 +81,9 @@ import WorkspacePicker from "./WorkspacePicker.tsx";
 import type { Workspace } from "./WorkspacePicker.tsx";
 
 type View = "editor" | "storyboard" | "preflight" | "retouch";
-type Modal = "new" | "settings" | "layouts" | "export" | "about" | null;
+type Modal =
+  "new" | "settings" | "layouts" | "export" | "about" | "replace" | null;
+type PortableAlbum = Awaited<ReturnType<typeof parsePortable>>;
 const emptySnapshot: Snapshot = {
   project: blankProject(),
   past: [],
@@ -406,6 +408,7 @@ export default function App() {
     [preview, setPreview] = useState(false),
     [guides, setGuides] = useState(true),
     [modal, setModal] = useState<Modal>(null);
+  const [incoming, setIncoming] = useState<PortableAlbum | null>(null);
   const [saveState, setSaveState] = useState("Opening local album…"),
     [toast, setToast] = useState(""),
     [busy, setBusy] = useState(""),
@@ -755,6 +758,28 @@ export default function App() {
     setBusy("Opening portable album…");
     try {
       const parsed = await parsePortable(file);
+      const { project: current, past, future } = latest.current;
+      if (current.assets.length || past.length || future.length) {
+        setIncoming(parsed);
+        setModal("replace");
+      } else await replaceAlbum(parsed);
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+      if (portableInput.current) portableInput.current.value = "";
+    }
+  }
+  function keepCurrentAlbum() {
+    if (incoming) Object.values(incoming.urls).forEach(URL.revokeObjectURL);
+    setIncoming(null);
+    closeModal();
+  }
+  async function replaceAlbum(parsed: PortableAlbum) {
+    setIncoming(null);
+    closeModal();
+    setBusy("Opening portable album…");
+    try {
       const next = { project: parsed.project, past: [], future: [] };
       clearTimeout(saveTimer.current);
       await queueSave(next, parsed.blobs);
@@ -769,7 +794,6 @@ export default function App() {
       notify(errorMessage(error));
     } finally {
       setBusy("");
-      if (portableInput.current) portableInput.current.value = "";
     }
   }
   async function backup() {
@@ -2553,7 +2577,9 @@ export default function App() {
                   ? "A place for every moment"
                   : modal === "export"
                     ? "Ready to share your story?"
-                    : "Made for the stories that matter."
+                    : modal === "replace"
+                      ? "Replace the current album?"
+                      : "Made for the stories that matter."
           }
           subtitle={
             modal === "layouts"
@@ -2562,7 +2588,7 @@ export default function App() {
                 ? `Screen proof · Revision ${project.revision}`
                 : undefined
           }
-          onClose={closeModal}
+          onClose={modal === "replace" ? keepCurrentAlbum : closeModal}
           wide={modal === "layouts"}
         >
           {(modal === "new" || modal === "settings") && (
@@ -2885,6 +2911,43 @@ export default function App() {
                   onClick={() => void exportProof()}
                 >
                   <Download size={16} /> Export proof
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "replace" && incoming && (
+            <>
+              <p>
+                Opening “{incoming.project.name}” replaces “{project.name}” and
+                its undo history. This cannot be undone.
+              </p>
+              <div className="notice">
+                <CircleAlert size={18} />
+                <p>
+                  Save a backup first if you want to keep the current album.
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="button"
+                  disabled={!!busy}
+                  onClick={keepCurrentAlbum}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button"
+                  disabled={!!busy}
+                  onClick={() => void backup()}
+                >
+                  <Download size={16} /> Save backup
+                </button>
+                <button
+                  className="button primary"
+                  disabled={!!busy}
+                  onClick={() => void replaceAlbum(incoming)}
+                >
+                  Replace album
                 </button>
               </div>
             </>
