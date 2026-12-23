@@ -1,4 +1,5 @@
 mod close;
+pub mod linked;
 pub mod photos;
 mod project;
 mod save;

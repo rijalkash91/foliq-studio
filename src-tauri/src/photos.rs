@@ -12,7 +12,7 @@ use std::{
     io::{self, Read, Seek},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    time::UNIX_EPOCH,
 };
 use tauri::{
     http::{header, Method, Request, Response, StatusCode},
@@ -30,12 +30,24 @@ pub struct Photos {
     reading: Mutex<()>,
 }
 
+/// Where a photograph is expected and how to recognise it.
 #[derive(Clone, Debug, PartialEq)]
-struct Link {
+pub struct Link {
+    /// Tried in order. The first is also what a relative path is made from.
+    pub(crate) places: Vec<PathBuf>,
+    pub(crate) fingerprint: String,
+    pub(crate) bytes: u64,
+    /// Milliseconds since 1970. A file with this time and size is trusted
+    /// without reading it again; any other time means comparing fingerprints.
+    pub(crate) modified: Option<u64>,
+}
+
+struct Found {
+    file: File,
     path: PathBuf,
     kind: &'static str,
     bytes: u64,
-    modified: SystemTime,
+    modified: u64,
 }
 
 /// What the webview may know about a linked photograph.
@@ -60,7 +72,7 @@ pub enum PhotoError {
 impl From<io::Error> for PhotoError {
     fn from(error: io::Error) -> Self {
         match error.kind() {
-            io::ErrorKind::NotFound => Self::Missing,
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Self::Missing,
             _ => Self::Unreadable(error.to_string()),
         }
     }
@@ -69,17 +81,11 @@ impl From<io::Error> for PhotoError {
 impl Photos {
     /// Links a file the user chose. `id` must be unique to this exact version.
     pub fn link(&self, id: &str, path: &Path) -> Result<Linked, PhotoError> {
-        let (mut file, link) = open(path)?;
-        let mut hash = Sha256::new();
-        let mut buffer = vec![0; 1 << 20];
-        loop {
-            match file.read(&mut buffer)? {
-                0 => break,
-                count => hash.update(&buffer[..count]),
-            }
-        }
+        let mut found = open(path)?;
+        let fingerprint = fingerprint(&mut found.file)?;
         // A file still being written would get a fingerprint of half its bytes.
-        if open(path)?.1 != link {
+        let after = open(path)?;
+        if (after.bytes, after.modified) != (found.bytes, found.modified) {
             return Err(PhotoError::Changed);
         }
         let linked = Linked {
@@ -87,31 +93,94 @@ impl Photos {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            bytes: link.bytes,
-            fingerprint: hash.finalize().iter().map(|b| format!("{b:02x}")).collect(),
+            bytes: found.bytes,
+            fingerprint: fingerprint.clone(),
+        };
+        let link = Link {
+            places: vec![path.into()],
+            fingerprint,
+            bytes: found.bytes,
+            modified: Some(found.modified),
         };
         lock(&self.links).insert(id.into(), link);
         Ok(linked)
     }
 
+    /// Takes over links from an opened project, found or not.
+    pub fn restore(&self, links: impl IntoIterator<Item = (String, Link)>) {
+        lock(&self.links).extend(links);
+    }
+
+    pub(crate) fn get(&self, id: &str) -> Option<Link> {
+        lock(&self.links).get(id).cloned()
+    }
+
     /// The bytes and media type of a linked photograph.
     fn read(&self, id: &str) -> Result<(Vec<u8>, &'static str), PhotoError> {
-        let link = lock(&self.links)
-            .get(id)
-            .cloned()
-            .ok_or(PhotoError::Missing)?;
+        let mut link = self.get(id).ok_or(PhotoError::Missing)?;
         let _turn = lock(&self.reading);
-        let (mut file, found) = open(&link.path)?;
-        if found != link {
-            return Err(PhotoError::Changed);
-        }
-        let mut data = Vec::with_capacity(link.bytes as usize);
-        file.read_to_end(&mut data)?;
+        let before = link.clone();
+        let mut found = link.find()?;
+        let mut data = Vec::with_capacity(found.bytes as usize);
+        found.file.read_to_end(&mut data)?;
         if data.len() as u64 != link.bytes {
             return Err(PhotoError::Changed);
         }
-        Ok((data, link.kind))
+        if link != before {
+            // Remember where it was found, unless it was linked anew meanwhile.
+            if let Some(current) = lock(&self.links).get_mut(id).filter(|c| **c == before) {
+                *current = link;
+            }
+        }
+        Ok((data, found.kind))
     }
+}
+
+impl Link {
+    /// Finds the exact photograph and remembers where. A different photograph
+    /// in its place is never accepted, whatever its name.
+    fn find(&mut self) -> Result<Found, PhotoError> {
+        let mut problem = PhotoError::Missing;
+        for path in &self.places {
+            let result = open(path).and_then(|mut found| {
+                let same = found.bytes == self.bytes
+                    && (self.modified == Some(found.modified)
+                        || fingerprint(&mut found.file)? == self.fingerprint);
+                if same { Ok(found) } else { Err(PhotoError::Changed) }
+            });
+            match result {
+                Ok(found) => {
+                    self.places = vec![found.path.clone()];
+                    self.modified = Some(found.modified);
+                    return Ok(found);
+                }
+                Err(PhotoError::Missing) => {}
+                // Something else is there now, so this is not the same photograph.
+                Err(PhotoError::Unsupported) => problem = PhotoError::Changed,
+                Err(error) if problem == PhotoError::Missing => problem = error,
+                Err(_) => {}
+            }
+        }
+        Err(problem)
+    }
+
+    pub(crate) fn check(&mut self) -> Result<(), PhotoError> {
+        self.find().map(|_| ())
+    }
+}
+
+/// SHA-256 of the whole file, which is left at its start.
+fn fingerprint(file: &mut File) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut buffer)? {
+            0 => break,
+            count => hash.update(&buffer[..count]),
+        }
+    }
+    file.rewind()?;
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -119,7 +188,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Opens a photograph, judged by its contents and not by its name.
-fn open(path: &Path) -> Result<(File, Link), PhotoError> {
+fn open(path: &Path) -> Result<Found, PhotoError> {
     // Checked before opening: opening a pipe would wait forever.
     let found = std::fs::metadata(path)?;
     if !found.is_file() || found.len() > SIZE_LIMIT {
@@ -135,13 +204,17 @@ fn open(path: &Path) -> Result<(File, Link), PhotoError> {
         _ => return Err(PhotoError::Unsupported),
     };
     file.rewind()?;
-    let link = Link {
+    let modified = found
+        .modified()?
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64);
+    Ok(Found {
+        file,
         path: path.into(),
         kind,
         bytes: found.len(),
-        modified: found.modified()?,
-    };
-    Ok((file, link))
+        modified,
+    })
 }
 
 /// Answers `foliq-photo://localhost/<id>`. Needs `Photos` as managed state.
@@ -243,6 +316,28 @@ mod tests {
         assert!(response.body().is_empty());
         photos.link("v2", &path).unwrap();
         assert_eq!(get(&photos, "v2").status(), StatusCode::OK);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_new_date_alone_is_not_a_change_but_new_contents_are() {
+        let folder = folder("photo-date");
+        let path = folder.join("a.jpg");
+        fs::write(&path, JPEG).unwrap();
+        let photos = Photos::default();
+        photos.link("v1", &path).unwrap();
+        let later = |seconds| std::time::SystemTime::now() + std::time::Duration::from_secs(seconds);
+        let date = |seconds| {
+            let file = File::options().write(true).open(&path).unwrap();
+            file.set_modified(later(seconds)).unwrap();
+        };
+        date(60);
+        assert_eq!(get(&photos, "v1").status(), StatusCode::OK);
+        let mut other = JPEG.to_vec();
+        *other.last_mut().unwrap() ^= 1;
+        fs::write(&path, other).unwrap();
+        date(120);
+        assert_eq!(get(&photos, "v1").status(), StatusCode::CONFLICT);
         fs::remove_dir_all(folder).unwrap();
     }
 

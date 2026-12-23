@@ -48,13 +48,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 Approved plan: a JSON project file with a new format version that holds the design and links to the photographs, not their bytes. Old portable files stay readable and are never overwritten with the new format.
 
 - **a. Show and export from disk: done, not yet used by the editor.** `src-tauri/src/photos.rs` serves a linked photograph as `foliq-photo://localhost/<id>`. It only reads, refuses files that changed or are not JPEG, PNG or WebP, and never tells the webview a path.
-- b. Format and fixtures: old files, missing, changed, same names, moved folder.
+- **b. Format and fixtures: done, not yet used by the editor.** `src-tauri/src/linked.rs` writes and reads the format in [PROJECT_FORMAT.md](PROJECT_FORMAT.md). Frozen samples are in `tests/fixtures`: `portable-v1.foliq` and the folder `linked-v1`. Never regenerate them; add a new sample when a format changes.
 - c. Import, Save and Open with links; Missing and Changed states; blocked export.
 - d. Convert an old project; its photographs are copied beside the new project.
 
 Decisions by the owner: photographs from old projects are copied, a photograph overwritten by Lightroom is marked Changed until Refresh, and the extension stays `.foliq`.
 
 Finding for c: WebKit shows a linked photograph but refuses to export a canvas containing it (`SecurityError`) unless the image is loaded with `crossOrigin = "anonymous"`. `readImage` must set that for `foliq-photo:` URLs. An image already on screen can stay visible after its file changes, so Missing and Changed must be checked in Rust and not guessed from image errors.
+
+For c: `open_project` must call `linked::kind` first and send portable files to `parsePortable` as now. Give the webview only `Opened.project` and `Opened.photos`, and pass `Opened.links` to `Photos::restore` after `validateProject` accepts the design. Opening a file whose photographs have new dates reads every photograph once, so do it off the main thread and show progress.
 
 ## Run and check
 

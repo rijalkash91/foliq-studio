@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
 import { blankProject } from "../../src/model.ts";
 
 // Stands in for the native side, which has its own Rust tests. Its state is kept
@@ -362,6 +363,49 @@ test("a cancelled, damaged or unsupported file leaves the project and its file a
   await page.keyboard.press("ControlOrMeta+s");
   await expect(status(page)).toHaveText("Saved");
   expect((await native(page)).saves.at(-1)!.name).toBe("Wedding.foliq");
+});
+
+test("the frozen v1 file opens with its exact design, and a linked file is refused for now", async ({
+  page,
+}) => {
+  const fixture = (name: string) =>
+    readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
+  const text = fixture("portable-v1.foliq");
+  await save(page, "Wedding.foliq");
+  await setNative(page, {
+    opens: [
+      { name: "Linked.foliq", text: fixture("linked-v1/Album.foliq") },
+      { name: "Old.foliq", text },
+    ],
+  });
+  await menu(page, "Open project…");
+  await expect(page.locator(".toast")).toContainText("Unsupported project");
+  await expect(title(page, "A day to remember")).toBeVisible();
+  await expect(status(page)).toHaveAttribute("title", "Saved to Wedding.foliq");
+
+  await menu(page, "Open project…");
+  await expect(title(page, "Fixture album")).toBeVisible();
+  await expect(status(page)).toHaveAttribute("title", "Saved to Old.foliq");
+  const stored = await page.evaluate(
+    () =>
+      new Promise((resolve, reject) => {
+        const open = indexedDB.open("foliq-studio-alpha");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const read = db
+            .transaction("documents")
+            .objectStore("documents")
+            .get("active");
+          read.onerror = () => reject(read.error);
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result.project);
+          };
+        };
+      }),
+  );
+  expect(stored).toEqual(JSON.parse(text).project);
 });
 
 test("a copy with the same ID never saves over the first file", async ({
