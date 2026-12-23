@@ -1,9 +1,13 @@
 fn main() {
-    // Listing the command makes it opt-in: only windows whose capability grants
-    // `allow-save-file` can call it.
+    // Listing commands makes them opt-in: only windows whose capability grants
+    // the matching `allow-…` permission can call them.
     tauri_build::try_build(
         tauri_build::Attributes::new()
-            .app_manifest(tauri_build::AppManifest::new().commands(&["save_file"])),
+            .app_manifest(tauri_build::AppManifest::new().commands(&[
+                "save_file",
+                "save_project",
+                "release_project",
+            ])),
     )
     .expect("Unable to prepare the Foliq Studio build");
 }

@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{
@@ -25,21 +25,28 @@ pub async fn save_file(window: WebviewWindow, request: Request<'_>) -> Result<bo
         .and_then(|value| value.to_str())
         .ok_or("The file name is not valid. Nothing was saved.")?;
 
-    let mut dialog = window.dialog().file().set_parent(&window).set_file_name(name);
-    if let Some(extension) = Path::new(name).extension().and_then(|value| value.to_str()) {
-        dialog = dialog.add_filter(extension.to_uppercase(), &[extension]);
-    }
-    let Some(target) = dialog.blocking_save_file() else {
+    let Some(target) = choose_target(&window, name)? else {
         return Ok(false);
     };
-    let target = target.into_path().map_err(|error| error.to_string())?;
     write_atomic(&target, data).map_err(|error| describe(&error))?;
     Ok(true)
 }
 
+/// Opens the native save dialog. `None` means the user cancelled.
+pub(crate) fn choose_target(window: &WebviewWindow, name: &str) -> Result<Option<PathBuf>, String> {
+    let mut dialog = window.dialog().file().set_parent(window).set_file_name(name);
+    if let Some(extension) = Path::new(name).extension().and_then(|value| value.to_str()) {
+        dialog = dialog.add_filter(extension.to_uppercase(), &[extension]);
+    }
+    dialog
+        .blocking_save_file()
+        .map(|target| target.into_path().map_err(|error| error.to_string()))
+        .transpose()
+}
+
 /// Writes beside the target and renames, so a failure never leaves a partial
 /// file or damages an existing one.
-fn write_atomic(target: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomic(target: &Path, data: &[u8]) -> io::Result<()> {
     let folder = target
         .parent()
         .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
@@ -63,7 +70,7 @@ fn write_atomic(target: &Path, data: &[u8]) -> io::Result<()> {
     result
 }
 
-fn describe(error: &io::Error) -> String {
+pub(crate) fn describe(error: &io::Error) -> String {
     match error.kind() {
         io::ErrorKind::StorageFull => {
             "The disk is full. The file was not saved.".into()
@@ -79,16 +86,16 @@ fn describe(error: &io::Error) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn folder(name: &str) -> std::path::PathBuf {
+    pub(crate) fn folder(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("foliq-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
     }
-    fn names(path: &Path) -> Vec<String> {
+    pub(crate) fn names(path: &Path) -> Vec<String> {
         fs::read_dir(path)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
