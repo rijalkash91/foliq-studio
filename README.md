@@ -78,12 +78,13 @@ npm run tauri dev
 npm run tauri build -- --no-bundle
 ```
 
-Native compilation was **not run** on the development Mac because Rust/Cargo are absent. Installer bundling is disabled until native storage, save dialogs, signing, app icons and distribution are implemented. In particular, download behavior in WKWebView is unverified; use the tested browser build for this alpha. Native build scripts are scaffolding, not a signed `.app` deliverable.
+The native shell compiles and runs on Apple Silicon. Backups, screen proofs and CSV files are saved through the native save dialog: `save_file` writes a temporary file beside the chosen location and renames it, so a failed save leaves no partial file. macOS can also ask once for access to folders such as Downloads. Installer bundling is disabled until native storage, signing, final app icons and distribution are implemented. This is an unsigned development build, not a distributable `.app`.
 
 ## Structure
 
 - `src/model.ts`: versioned document, layout/crop geometry, PPI, preflight, history, validation and CSV.
 - `src/storage.ts`: managed originals, atomic snapshot storage, photo import, portable serialization.
+- `src/save.ts`: native save dialog on desktop, browser download in the web demo.
 - `src/export.ts`: screen-proof rasterization and staged ZIP creation.
 - `src/App.tsx`: editor UI; workspace/theme/selection stay outside the document.
 - `src-tauri/`: minimal Tauri desktop shell; native document/print services will replace browser adapters.

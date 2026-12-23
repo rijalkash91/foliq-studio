@@ -66,7 +66,6 @@ import {
 } from "./model.ts";
 import {
   demoProject,
-  download,
   importImage,
   loadUrls,
   parsePortable,
@@ -74,6 +73,7 @@ import {
   readSnapshot,
   saveSnapshot,
 } from "./storage.ts";
+import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
 import { fullBleedLayout, layoutPresets } from "./layouts.ts";
@@ -776,14 +776,15 @@ export default function App() {
     setBusy("Preparing portable backup…");
     try {
       await savePromise.current.catch(() => {});
-      download(
+      const result = await saveFile(
         await portableBlob(
           latest.current.project,
           new Map(pendingBlobs.current),
         ),
         `${project.name.replace(/[^a-z0-9 -]/gi, "") || "album"}.foliq`,
       );
-      notify("Portable backup downloaded, including originals.");
+      if (result !== "cancelled")
+        notify(`Portable backup ${result}, including originals.`);
     } catch (error) {
       notify(errorMessage(error));
     } finally {
@@ -964,10 +965,11 @@ export default function App() {
         exportScope === "current" && active
           ? await renderSpread(p, active, urls, proofPpi, includeBleed)
           : await albumZip(p, urls, proofPpi, setBusy, includeBleed);
-      download(
+      const result = await saveFile(
         blob,
         `Foliq-${p.name.replace(/[^a-z0-9 -]/gi, "")}-R${p.revision}-proof.${exportScope === "current" ? "jpg" : "zip"}`,
       );
+      if (result === "cancelled") return;
       notify(`Revision ${p.revision} screen proof exported.`);
       setModal(null);
     } catch (error) {
@@ -1011,10 +1013,15 @@ export default function App() {
       await navigator.clipboard.writeText(names);
       notify("Unique filenames copied.");
     } catch {
-      download(
-        new Blob([names], { type: "text/plain" }),
-        "foliq-used-filenames.txt",
-      );
+      await saveText(names, "text/plain", "foliq-used-filenames.txt");
+    }
+  }
+  async function saveText(text: string, type: string, name: string) {
+    try {
+      const result = await saveFile(new Blob([text], { type }), name);
+      if (result === "saved") notify("File saved.");
+    } catch (error) {
+      notify(errorMessage(error));
     }
   }
   const geometryKey = (spread: Spread) =>
@@ -2393,10 +2400,9 @@ export default function App() {
                 <button
                   className="button primary"
                   onClick={() =>
-                    download(
-                      new Blob([retouchCsv(project)], {
-                        type: "text/csv;charset=utf-8",
-                      }),
+                    void saveText(
+                      retouchCsv(project),
+                      "text/csv;charset=utf-8",
                       "foliq-retouch-usages.csv",
                     )
                   }
