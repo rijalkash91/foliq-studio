@@ -8,15 +8,18 @@ use std::{
     time::SystemTime,
 };
 use tauri::{
-    ipc::{InvokeBody, Request},
+    ipc::{InvokeBody, Request, Response},
     AppHandle, Manager, State, WebviewWindow,
 };
+use tauri_plugin_dialog::DialogExt;
 
 /// Where the open project is saved. Lives only in Rust: the webview is told the
 /// file name, never the path, and cannot ask for a write to a path of its own.
 #[derive(Default)]
 pub struct ProjectSession {
     current: Mutex<Option<Destination>>,
+    /// A file the user opened, until the webview has validated its contents.
+    opened: Mutex<Option<(PathBuf, Stamp)>>,
     /// Remembers the destination between launches.
     store: Option<PathBuf>,
 }
@@ -30,6 +33,9 @@ struct Destination {
     stamp: Option<Stamp>,
 }
 type Stamp = (u64, SystemTime);
+
+/// Matches the limit in `src/storage.ts`.
+const SIZE_LIMIT: u64 = 500 * 1024 * 1024;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -112,6 +118,39 @@ pub async fn save_project(
     })
 }
 
+/// Asks for a project file and returns its contents, or nothing if cancelled.
+/// The current project keeps its file until `adopt_project` is called.
+#[tauri::command]
+pub async fn open_project(
+    window: WebviewWindow,
+    session: State<'_, ProjectSession>,
+) -> Result<Response, SaveError> {
+    let chosen = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Foliq project", &["foliq", "json"])
+        .blocking_pick_file();
+    let Some(chosen) = chosen else {
+        return Ok(Response::new(Vec::new()));
+    };
+    let target = chosen
+        .into_path()
+        .map_err(|error| SaveError::new("failed", error.to_string()))?;
+    session.read(target).map(Response::new)
+}
+
+/// Makes the file that was just opened the project's own file. Call only after
+/// its contents were validated and shown.
+#[tauri::command]
+pub fn adopt_project(
+    session: State<'_, ProjectSession>,
+    id: String,
+    revision: u64,
+) -> Option<SavedFile> {
+    session.adopt(id, revision)
+}
+
 /// Forgets the destination. Call when another project is opened, because copies
 /// of one project share an ID and must not be saved over each other.
 #[tauri::command]
@@ -141,6 +180,7 @@ impl ProjectSession {
         Self {
             current: Mutex::new(current),
             store: Some(store),
+            ..Self::default()
         }
     }
 
@@ -157,6 +197,53 @@ impl ProjectSession {
     fn lock(&self) -> MutexGuard<'_, Option<Destination>> {
         // The destination is replaced in one step, so it is valid even after a panic.
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn read(&self, target: PathBuf) -> Result<Vec<u8>, SaveError> {
+        let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
+        *opened = None;
+        let unreadable = |error: io::Error| {
+            SaveError::new("failed", format!("The project could not be opened: {error}"))
+        };
+        // Taken before reading, so a change during the read is noticed on save.
+        let stamp = stamp(&target).map_err(unreadable)?;
+        if stamp.0 == 0 {
+            return Err(SaveError::new("invalid", "This file is empty."));
+        }
+        if stamp.0 > SIZE_LIMIT {
+            return Err(SaveError::new(
+                "invalid",
+                "Projects above 500 MB are not supported in this alpha.",
+            ));
+        }
+        let data = fs::read(&target).map_err(unreadable)?;
+        *opened = Some((target, stamp));
+        Ok(data)
+    }
+
+    fn adopt(&self, project_id: String, revision: u64) -> Option<SavedFile> {
+        let opened = self
+            .opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let (target, stamp) = opened?;
+        let destination = Destination {
+            project_id,
+            target,
+            revision,
+            stamp: Some(stamp),
+        };
+        let mut current = self.lock();
+        if self.remember(&destination).is_err() {
+            let _ = self.forget();
+        }
+        let file = SavedFile {
+            name: file_name(&destination.target),
+            revision,
+        };
+        *current = Some(destination);
+        Some(file)
     }
 
     fn release(&self) -> io::Result<()> {
@@ -527,6 +614,73 @@ mod tests {
         assert_eq!(launch().file("a"), None);
         fs::write(&store, b"{ damaged").unwrap();
         assert_eq!(launch().file("a"), None);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_opened_file_becomes_the_destination_only_when_adopted() {
+        let folder = folder("project-open");
+        let (current, other) = (folder.join("Current.foliq"), folder.join("Other.foliq"));
+        fs::write(&other, b"other").unwrap();
+        let session = started(&current);
+        let before = session.lock().clone();
+
+        assert_eq!(session.read(other.clone()).unwrap(), b"other");
+        assert_eq!(*session.lock(), before);
+        // An invalid file is never adopted, so the current project still saves.
+        session
+            .save(&document("a", 3, b"three"), Mode::Save, no_dialog)
+            .unwrap();
+        assert_eq!(fs::read(&current).unwrap(), b"three");
+
+        // A copy with the same ID and a lower revision is still its own file.
+        let file = session.adopt("a".into(), 1).unwrap();
+        assert_eq!((file.name.as_str(), file.revision), ("Other.foliq", 1));
+        assert_eq!(session.adopt("a".into(), 1), None);
+        session
+            .save(&document("a", 2, b"edited"), Mode::Save, no_dialog)
+            .unwrap();
+        assert_eq!(fs::read(&other).unwrap(), b"edited");
+        assert_eq!(fs::read(&current).unwrap(), b"three");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_after_opening_is_not_overwritten() {
+        let folder = folder("project-open-changed");
+        let target = folder.join("Album.foliq");
+        fs::write(&target, b"opened").unwrap();
+        let session = ProjectSession::default();
+        session.read(target.clone()).unwrap();
+        fs::write(&target, b"edited elsewhere").unwrap();
+        session.adopt("a".into(), 1).unwrap();
+        let edit = document("a", 2, b"two");
+        assert_eq!(code(session.save(&edit, Mode::Save, no_dialog)), "changed");
+        assert_eq!(fs::read(&target).unwrap(), b"edited elsewhere");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn unreadable_files_cannot_be_adopted() {
+        let folder = folder("project-open-invalid");
+        let (valid, empty, large) = (folder.join("a"), folder.join("b"), folder.join("c"));
+        fs::write(&valid, b"valid").unwrap();
+        fs::write(&empty, b"").unwrap();
+        // Sparse: takes no real disk space.
+        fs::File::create(&large)
+            .unwrap()
+            .set_len(SIZE_LIMIT + 1)
+            .unwrap();
+        for (path, expected) in [
+            (empty, "invalid"),
+            (large, "invalid"),
+            (folder.join("gone"), "failed"),
+        ] {
+            let session = ProjectSession::default();
+            session.read(valid.clone()).unwrap();
+            assert_eq!(session.read(path).unwrap_err().code, expected);
+            assert_eq!(session.adopt("a".into(), 1), None);
+        }
         fs::remove_dir_all(folder).unwrap();
     }
 

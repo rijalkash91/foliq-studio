@@ -5,8 +5,8 @@ Updated: 23 December 2026
 ## State
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
-- Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), and the desktop navigation refinement below.
-- Next: V0.3.1d, one Open Project entry and safe switching (Save, Discard or Cancel). Needs owner approval.
+- Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
+- V0.3.1 is complete as a slice. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -26,6 +26,15 @@ The owner replaced the green vertical sidebar of V2.1 section 5 with top navigat
 No change to the document model, storage, saving, layout engine or export.
 
 Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, Focus 1220 → 1266 px. The paper is now limited by height there, so the targets in `tests/fixtures/check-fit.js` were updated to these values.
+
+## V0.3.1d Open project and safe switching
+
+- **Open project…** (⌘O) and **New project** (⌘N) on desktop. Unsaved work asks first: Save, Don't save or Cancel. A cancelled or failed save stops the switch.
+- `open_project` shows the native dialog and returns the contents. `adopt_project` binds that file only after the contents are validated and shown, so ⌘S then writes to the opened file. A cancelled, damaged or unsupported file leaves the current project and its file alone.
+- The file is stamped before reading; if another app changes it afterwards, Save refuses to overwrite it.
+- Copies of an album share an ID, so the old file is released before such a copy is opened.
+- If the recovery write fails while opening, the current project stays open and its autosave is retried.
+- The web demo keeps its own portable open and replace confirmation.
 
 ## Run and check
 

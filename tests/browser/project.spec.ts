@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import { blankProject } from "../../src/model.ts";
 
 // Stands in for the native side, which has its own Rust tests. Its state is kept
 // in localStorage so that it survives a reload like the real one.
@@ -10,6 +11,9 @@ type Native = {
   file: { id: string; name: string; revision: number } | null;
   error: { code: string; message: string } | null;
   released: number;
+  opens: ({ name: string; text: string } | null)[];
+  opened: number;
+  pending: string | null;
 };
 const native = (page: Page) =>
   page.evaluate(
@@ -42,6 +46,9 @@ test.beforeEach(async ({ page }) => {
           file: null,
           error: null,
           released: 0,
+          opens: [],
+          opened: 0,
+          pending: null,
         }),
       );
     localStorage.setItem("foliq-workspace", "studio");
@@ -61,6 +68,22 @@ test.beforeEach(async ({ page }) => {
         state.file = null;
         state.released++;
         return done(undefined);
+      }
+      if (command === "open_project") {
+        const next = state.opens.shift();
+        state.opened++;
+        state.pending = next?.name ?? null;
+        return done(new TextEncoder().encode(next?.text ?? "").buffer);
+      }
+      if (command === "adopt_project") {
+        if (!state.pending) return null;
+        state.file = {
+          id: data.id,
+          name: state.pending,
+          revision: data.revision,
+        };
+        state.pending = null;
+        return done(state.file);
       }
       if (command !== "save_project") throw `unexpected ${command}`;
       const header = (name: string) =>
@@ -159,57 +182,224 @@ test("a failed save stays visible until a save succeeds", async ({ page }) => {
   await expect(status(page)).toHaveText("Saved");
 });
 
-test("a new or opened album never inherits the current file", async ({
-  page,
-}) => {
-  await setNative(page, { dialogs: ["Wedding.foliq", "Copy.foliq"] });
-  await page.keyboard.press("ControlOrMeta+s");
-  await expect(status(page)).toHaveText("Saved");
-  await menu(page, "New album");
-  await page.getByLabel("Album name", { exact: true }).fill("Another");
-  await page.getByRole("button", { name: "Create album" }).click();
-  await expect(status(page)).toHaveText("Not saved yet");
-  await page.locator(".canvas-stage, body").first().focus();
-  await page.keyboard.press("ControlOrMeta+z");
-  await expect(status(page)).toHaveText("Unsaved changes");
-
-  // A copy with the same ID, as a backup of this album would have.
-  const project = await page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open("foliq-studio-alpha", 1);
-      r.onsuccess = () => resolve(r.result);
-      r.onerror = reject;
-    });
-    return new Promise<any>((resolve) => {
-      const r = db
-        .transaction("documents")
-        .objectStore("documents")
-        .get("active");
-      r.onsuccess = () => {
-        db.close();
-        resolve(r.result.past[0] ?? r.result.project);
-      };
-    });
-  });
-  const portable = {
+const dialog = (page: Page) =>
+  page.getByRole("dialog", { name: /^Save changes to/ });
+const answer = (page: Page, name: string) =>
+  dialog(page).getByRole("button", { name, exact: true }).click();
+const portable = (id: string, name: string, revision = 4) =>
+  JSON.stringify({
     format: "foliq-studio-portable",
     version: 1,
-    project: { ...project, assets: [], spreads: [] },
+    project: { ...blankProject(name), id, revision },
     files: {},
-  };
-  await page
-    .locator("input[type=file]")
-    .nth(1)
-    .setInputFiles({
-      name: "copy.foliq",
-      mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(portable)),
-    });
-  await page.getByRole("button", { name: "Replace album" }).click();
+  });
+const title = (page: Page, name: string) =>
+  page.getByRole("heading", { name, exact: true });
+const save = async (page: Page, name: string) => {
+  const { dialogs } = await native(page);
+  await setNative(page, { dialogs: [name, ...dialogs] });
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(status(page)).toHaveText("Saved");
+};
+
+test("a saved project opens another without asking, then saves to that file", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await setNative(page, {
+    opens: [{ name: "Other.foliq", text: portable("other", "Other album") }],
+  });
+  await menu(page, "Open project…");
+  await expect(title(page, "Other album")).toBeVisible();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(status(page)).toHaveText("Saved");
+  await expect(status(page)).toHaveAttribute("title", "Saved to Other.foliq");
+  await page.reload();
+  await expect(title(page, "Other album")).toBeVisible();
+  await expect(status(page)).toHaveText("Saved");
+
+  await menu(page, "Album settings");
+  await page.getByLabel("Album name", { exact: true }).fill("Renamed");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(status(page)).toHaveText("Unsaved changes");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(status(page)).toHaveText("Saved");
+  const state = await native(page);
+  expect(state.saves.map((item) => item.name)).toEqual([
+    "Wedding.foliq",
+    "Other.foliq",
+  ]);
+  expect(state.asked).toHaveLength(1);
+});
+
+test("unsaved work asks first: Cancel keeps it, Save writes it, Don't save skips it", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await rename(page, "Edited");
+  const other = { name: "Other.foliq", text: portable("other", "Other album") };
+  await setNative(page, { opens: [other] });
+
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(dialog(page)).toContainText("Wedding.foliq does not contain");
+  await answer(page, "Cancel");
+  await expect(dialog(page)).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+o");
+  await page.keyboard.press("Escape");
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(page.getByLabel("Spread name")).toHaveValue("Edited");
+  expect((await native(page)).opened).toBe(0);
+  expect((await native(page)).saves).toHaveLength(1);
+
+  await page.keyboard.press("ControlOrMeta+o");
+  await answer(page, "Save");
+  await expect(title(page, "Other album")).toBeVisible();
+  let state = await native(page);
+  expect(state.saves).toHaveLength(2);
+  expect(state.saves[1].name).toBe("Wedding.foliq");
+
+  await menu(page, "Album settings");
+  await page.getByLabel("Album name", { exact: true }).fill("Discarded");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await setNative(page, {
+    opens: [{ name: "Third.foliq", text: portable("third", "Third album") }],
+  });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect(title(page, "Third album")).toBeVisible();
+  state = await native(page);
+  expect(state.saves).toHaveLength(2);
+  expect(state.file!.name).toBe("Third.foliq");
+});
+
+test("a cancelled or failed save stops the switch", async ({ page }) => {
+  await setNative(page, { dialogs: [null] });
+  await menu(page, "Open project…");
+  await expect(dialog(page)).toContainText("not been saved to a file yet");
+  await answer(page, "Save");
+  await expect.poll(async () => (await native(page)).asked.length).toBe(1);
+  await expect(dialog(page)).toBeVisible();
+  await setNative(page, {
+    error: { code: "failed", message: "The disk is full." },
+  });
+  await answer(page, "Save");
+  await expect(page.locator(".toast")).toContainText("The disk is full.");
+  await expect(dialog(page)).toBeVisible();
+  expect((await native(page)).opened).toBe(0);
+  await answer(page, "Cancel");
+  await expect(title(page, "A day to remember")).toBeVisible();
+});
+
+test("a cancelled, damaged or unsupported file leaves the project and its file alone", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  const missing = JSON.parse(portable("x", "Missing photo"));
+  missing.project.assets = [
+    {
+      id: "a",
+      version: "v",
+      filename: "lost.jpg",
+      width: 10,
+      height: 10,
+    },
+  ];
+  await setNative(page, {
+    opens: [
+      null,
+      { name: "Bad.foliq", text: "{ not json" },
+      { name: "Null.foliq", text: "null" },
+      { name: "V6.foliq", text: '{"format":"foliq-v6","version":6}' },
+      { name: "Missing.foliq", text: JSON.stringify(missing) },
+    ],
+  });
+  for (const [index, message] of [
+    "",
+    "damaged or is not a Foliq project",
+    "Unsupported project",
+    "Unsupported project",
+    "",
+  ].entries()) {
+    await menu(page, "Open project…");
+    await expect.poll(async () => (await native(page)).opened).toBe(index + 1);
+    if (message) await expect(page.locator(".toast")).toContainText(message);
+    await expect(page.locator(".app")).not.toHaveAttribute("inert");
+    await expect(title(page, "A day to remember")).toBeVisible();
+    await expect(status(page)).toHaveAttribute(
+      "title",
+      "Saved to Wedding.foliq",
+    );
+  }
+  await rename(page, "Still editable");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(status(page)).toHaveText("Saved");
+  expect((await native(page)).saves.at(-1)!.name).toBe("Wedding.foliq");
+});
+
+test("a copy with the same ID never saves over the first file", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  const { id } = (await native(page)).file!;
+  await setNative(page, {
+    opens: [{ name: "Copy.foliq", text: portable(id, "The copy", 1) }],
+  });
+  await menu(page, "Open project…");
+  await expect(title(page, "The copy")).toBeVisible();
+  const state = await native(page);
+  expect(state.released).toBe(1);
+  expect(state.file).toEqual({ id, name: "Copy.foliq", revision: 1 });
+});
+
+test("a recovery write failure keeps the current project open", async ({
+  page,
+}) => {
+  await setNative(page, {
+    opens: [{ name: "Other.foliq", text: portable("other", "Other album") }],
+  });
+  await rename(page, "Kept");
+  await page.evaluate(() => {
+    const scope = window as unknown as { restore: () => void };
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = () => {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    };
+    scope.restore = () => (IDBObjectStore.prototype.put = original);
+  });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect.poll(async () => (await native(page)).opened).toBe(1);
+  await expect(page.locator(".app")).not.toHaveAttribute("inert");
+  await expect(title(page, "A day to remember")).toBeVisible();
+  expect((await native(page)).file).toBeNull();
+  await page.evaluate(() =>
+    (window as unknown as { restore: () => void }).restore(),
+  );
+  await rename(page, "Kept after failure");
+  await page.waitForTimeout(1200);
+  await page.reload();
+  await expect(page.getByLabel("Spread name")).toHaveValue(
+    "Kept after failure",
+  );
+});
+
+test("a new project asks about unsaved work and never inherits the file", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await rename(page, "Edited");
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("ControlOrMeta+n");
+  await answer(page, "Don’t save");
+  await page.getByLabel("Album name", { exact: true }).fill("Another");
+  await page.getByRole("button", { name: "Create album" }).click();
+  await expect(title(page, "Another")).toBeVisible();
   await expect(status(page)).toHaveText("Not saved yet");
-  expect((await native(page)).released).toBe(1);
-  await menu(page, "Save project");
-  await expect(status(page)).toHaveAttribute("title", "Saved to Copy.foliq");
+  await save(page, "Another.foliq");
+  expect((await native(page)).saves.map((item) => item.name)).toEqual([
+    "Wedding.foliq",
+    "Another.foliq",
+  ]);
 });
 
 test("a file newer than the recovered album is not overwritten", async ({

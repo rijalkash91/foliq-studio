@@ -6,6 +6,8 @@ fn main() {
             .app_manifest(tauri_build::AppManifest::new().commands(&[
                 "save_file",
                 "save_project",
+                "open_project",
+                "adopt_project",
                 "release_project",
                 "project_file",
             ])),

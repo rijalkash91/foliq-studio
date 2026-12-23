@@ -78,7 +78,13 @@ import {
   readSnapshot,
   saveSnapshot,
 } from "./storage.ts";
-import { projectFile, releaseProject, saveProject } from "./project.ts";
+import {
+  adoptProject,
+  openProjectFile,
+  projectFile,
+  releaseProject,
+  saveProject,
+} from "./project.ts";
 import type { SaveMode } from "./project.ts";
 import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
@@ -91,7 +97,14 @@ import type { Workspace } from "./WorkspacePicker.tsx";
 const desktop = isTauri();
 type View = "editor" | "storyboard" | "preflight" | "retouch";
 type Modal =
-  "new" | "settings" | "layouts" | "export" | "about" | "replace" | null;
+  | "new"
+  | "settings"
+  | "layouts"
+  | "export"
+  | "about"
+  | "replace"
+  | "unsaved"
+  | null;
 type PortableAlbum = Awaited<ReturnType<typeof parsePortable>>;
 const emptySnapshot: Snapshot = {
   project: blankProject(),
@@ -424,7 +437,9 @@ export default function App() {
     } | null>(null),
     [failedId, setFailedId] = useState(""),
     [fileSaving, setFileSaving] = useState(false),
-    savingFile = useRef(false);
+    savingFile = useRef(false),
+    [switchTo, setSwitchTo] = useState<"new" | "open">("open"),
+    [opening, setOpening] = useState(false);
   const [incoming, setIncoming] = useState<PortableAlbum | null>(null);
   const [saveState, setSaveState] = useState("Opening local album…"),
     [toast, setToast] = useState(""),
@@ -599,6 +614,10 @@ export default function App() {
     setSnapshot(next);
   }
   const closeModal = useCallback(() => setModal(null), []);
+  const cancelSwitch = useCallback(() => {
+    // Leaving mid-save would still switch once the save completes.
+    if (!savingFile.current) setModal(null);
+  }, []);
   useEffect(() => {
     if (boot.current) return;
     boot.current = true;
@@ -677,10 +696,13 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      if (desktop && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      const command =
+        desktop && (e.metaKey || e.ctrlKey) ? e.key.toLowerCase() : "";
+      if (command === "s" || (/^[no]$/.test(command) && !e.shiftKey)) {
         e.preventDefault();
-        if (!modal && !busy && !e.repeat)
-          void saveToFile(e.shiftKey ? "saveAs" : "save");
+        if (modal || busy || e.repeat) return;
+        if (command === "s") void saveToFile(e.shiftKey ? "saveAs" : "save");
+        else requestSwitch(command === "n" ? "new" : "open");
         return;
       }
       if (
@@ -816,6 +838,7 @@ export default function App() {
   async function openPortable(file: File | undefined) {
     if (!file) return;
     setBusy("Opening portable album…");
+    setOpening(true);
     try {
       const parsed = await parsePortable(file);
       const { project: current, past, future } = latest.current;
@@ -827,7 +850,37 @@ export default function App() {
       notify(errorMessage(error));
     } finally {
       setBusy("");
+      setOpening(false);
       if (portableInput.current) portableInput.current.value = "";
+    }
+  }
+  // Desktop: unsaved work is settled first, then the file is chosen and checked.
+  function requestSwitch(to: "new" | "open") {
+    const { project, past, future } = latest.current;
+    const untouched = !project.assets.length && !past.length && !future.length;
+    if (file?.revision === project.revision || untouched) {
+      continueSwitch(to);
+      return;
+    }
+    setSwitchTo(to);
+    setModal("unsaved");
+  }
+  function continueSwitch(to: "new" | "open") {
+    setModal(null);
+    if (to === "new") openForm("new");
+    else void openProject();
+  }
+  async function openProject() {
+    setBusy("Opening project…");
+    setOpening(true);
+    try {
+      const chosen = await openProjectFile();
+      if (chosen) await replaceAlbum(await parsePortable(chosen));
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+      setOpening(false);
     }
   }
   function keepCurrentAlbum() {
@@ -838,33 +891,53 @@ export default function App() {
   async function replaceAlbum(parsed: PortableAlbum) {
     setIncoming(null);
     closeModal();
-    setBusy("Opening portable album…");
+    setBusy(desktop ? "Opening project…" : "Opening portable album…");
+    setOpening(true);
+    const { id, revision } = parsed.project;
     try {
       const next = { project: parsed.project, past: [], future: [] };
-      if (desktop) {
-        // Copies of one album share an ID, so the opened copy must choose its
-        // own file instead of inheriting the current one.
+      // Copies of one album share an ID. If this is interrupted, the opened copy
+      // must not be able to save over the current file.
+      if (desktop && (await projectFile(id))) {
         await releaseProject();
         setSavedFile(null);
-        setFailedId("");
       }
       clearTimeout(saveTimer.current);
-      await queueSave(next, parsed.blobs);
+      try {
+        await queueSave(next, parsed.blobs);
+      } catch (error) {
+        // The current album stays open, so its pending edits still need saving.
+        void persist(latest.current).catch(() => {});
+        throw error;
+      }
       pendingBlobs.current.clear();
       latest.current = next;
       setSnapshot(next);
       setUrls((prev) => ({ ...prev, ...parsed.urls }));
       navigate(parsed.project.spreads[0]?.id || "");
       setView("editor");
-      notify("Portable album opened. The source file was not modified.");
+      if (!desktop) {
+        notify("Portable album opened. The source file was not modified.");
+        return;
+      }
+      setFailedId("");
+      const adopted = await adoptProject(id, revision).catch(() => null);
+      setSavedFile(adopted && { id, ...adopted });
+      notify(
+        adopted
+          ? `Opened ${adopted.name}.`
+          : "Project opened. Foliq will ask where to save it.",
+      );
     } catch (error) {
       notify(errorMessage(error));
     } finally {
       setBusy("");
+      setOpening(false);
     }
   }
-  async function saveToFile(mode: SaveMode) {
-    if (savingFile.current) return;
+  /** Resolves to true only when the current project is on disk. */
+  async function saveToFile(mode: SaveMode): Promise<boolean> {
+    if (savingFile.current) return false;
     savingFile.current = true;
     setFileSaving(true);
     setBusy("Saving project…");
@@ -875,7 +948,7 @@ export default function App() {
       const current = latest.current.project;
       const data = await portableBlob(current, new Map(pendingBlobs.current));
       const result = await saveProject(current, data, mode);
-      if (result.status === "cancelled") return;
+      if (result.status === "cancelled") return false;
       setSavedFile({
         id: current.id,
         name: result.name,
@@ -883,9 +956,11 @@ export default function App() {
       });
       setFailedId("");
       notify(`Saved to ${result.name}.`);
+      return latest.current.project.revision === result.revision;
     } catch (error) {
       setFailedId(latest.current.project.id);
       notify(errorMessage(error));
+      return false;
     } finally {
       savingFile.current = false;
       setFileSaving(false);
@@ -1490,6 +1565,7 @@ export default function App() {
     );
   return (
     <div
+      inert={opening}
       className={`app workspace-${workspace} ${preview ? "is-preview" : ""} ${workspace === "studio" && !studioInspectorOpen ? "inspector-collapsed" : ""}`}
     >
       <input
@@ -1540,17 +1616,29 @@ export default function App() {
                 role="menu"
                 onClick={() => fileMenu.current?.removeAttribute("open")}
               >
-                <button role="menuitem" onClick={() => openForm("new")}>
+                <button
+                  role="menuitem"
+                  title={desktop ? "New project · ⌘N" : undefined}
+                  onClick={() =>
+                    desktop ? requestSwitch("new") : openForm("new")
+                  }
+                  disabled={desktop && !!busy}
+                >
                   <Plus size={16} />
-                  New album
+                  {desktop ? "New project" : "New album"}
                 </button>
                 <button
                   role="menuitem"
-                  onClick={() => portableInput.current?.click()}
+                  title={desktop ? "Open project · ⌘O" : undefined}
+                  onClick={() =>
+                    desktop
+                      ? requestSwitch("open")
+                      : portableInput.current?.click()
+                  }
                   disabled={!!busy}
                 >
                   <FolderOpen size={16} />
-                  Open portable project
+                  {desktop ? "Open project…" : "Open portable project"}
                 </button>
                 {desktop && (
                   <>
@@ -2625,7 +2713,9 @@ export default function App() {
                     ? "Ready to share your story?"
                     : modal === "replace"
                       ? "Replace the current album?"
-                      : "Made for the stories that matter."
+                      : modal === "unsaved"
+                        ? `Save changes to “${project.name}”?`
+                        : "Made for the stories that matter."
           }
           subtitle={
             modal === "layouts"
@@ -2634,7 +2724,13 @@ export default function App() {
                 ? `Screen proof · Revision ${project.revision}`
                 : undefined
           }
-          onClose={modal === "replace" ? keepCurrentAlbum : closeModal}
+          onClose={
+            modal === "replace"
+              ? keepCurrentAlbum
+              : modal === "unsaved"
+                ? cancelSwitch
+                : closeModal
+          }
           wide={modal === "layouts"}
         >
           {(modal === "new" || modal === "settings") && (
@@ -2957,6 +3053,43 @@ export default function App() {
                   onClick={() => void exportProof()}
                 >
                   <Download size={16} /> Export proof
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "unsaved" && (
+            <>
+              <p>
+                {file
+                  ? `${file.name} does not contain your latest changes.`
+                  : "This project has not been saved to a file yet."}{" "}
+                Your changes will be lost if you don’t save before{" "}
+                {switchTo === "new" ? "starting a new" : "opening another"}{" "}
+                project.
+              </p>
+              <div className="modal-actions">
+                <button
+                  className="button"
+                  disabled={!!busy}
+                  onClick={cancelSwitch}
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button"
+                  disabled={!!busy}
+                  onClick={() => continueSwitch(switchTo)}
+                >
+                  Don’t save
+                </button>
+                <button
+                  className="button primary"
+                  disabled={!!busy}
+                  onClick={async () => {
+                    if (await saveToFile("save")) continueSwitch(switchTo);
+                  }}
+                >
+                  <Save size={16} /> Save
                 </button>
               </div>
             </>

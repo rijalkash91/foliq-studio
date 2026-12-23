@@ -1,6 +1,8 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  adoptProject,
+  openProjectFile,
   ProjectSaveError,
   releaseProject,
   saveProject,
@@ -64,6 +66,27 @@ test("a failed project save keeps its code and message", async () => {
   await assert.rejects(saveProject(project, new Blob(["x"])), {
     message: "not allowed",
   });
+});
+test("opening returns the exact bytes, and nothing when cancelled", async () => {
+  desktop(async (command) => {
+    assert.equal(command, "open_project");
+    return new Uint8Array([0, 255, 7]).buffer;
+  });
+  const file = await openProjectFile();
+  assert.deepEqual([...new Uint8Array(await file!.arrayBuffer())], [0, 255, 7]);
+  desktop(async () => new ArrayBuffer(0));
+  assert.equal(await openProjectFile(), null);
+  desktop(() => Promise.reject({ code: "invalid", message: "Empty." }));
+  await assert.rejects(openProjectFile(), { code: "invalid" });
+});
+test("an opened project is adopted by its ID and revision", async () => {
+  const calls: unknown[] = [];
+  desktop(async (command, data) => {
+    calls.push([command, data]);
+    return { name: "Album.foliq", revision: 7 };
+  });
+  assert.equal((await adoptProject("p-1", 7))!.name, "Album.foliq");
+  assert.deepEqual(calls, [["adopt_project", { id: "p-1", revision: 7 }]]);
 });
 test("opening another project releases the current file", async () => {
   const commands: string[] = [];

@@ -260,9 +260,15 @@ export async function parsePortable(file: File): Promise<{
     throw new Error(
       "Portable projects above 500 MB are not supported in this alpha.",
     );
-  const data = JSON.parse(await file.text());
+  const text = await file.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("This file is damaged or is not a Foliq project.");
+  }
   if (
-    data.format !== "foliq-studio-portable" ||
+    data?.format !== "foliq-studio-portable" ||
     data.version !== 1 ||
     !data.files ||
     typeof data.files !== "object"

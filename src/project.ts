@@ -43,12 +43,37 @@ export async function saveProject(
       },
     });
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error) {
-      const { code, message } = error as ProjectSaveError;
-      throw new ProjectSaveError(code, message);
-    }
-    throw error instanceof Error ? error : new Error(String(error));
+    throw nativeError(error);
   }
+}
+function nativeError(error: unknown): Error {
+  if (error && typeof error === "object" && "code" in error) {
+    const { code, message } = error as ProjectSaveError;
+    return new ProjectSaveError(code, message);
+  }
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+/**
+ * Asks for a project file and returns its contents, or null when cancelled.
+ * Nothing changes until the contents are validated and `adoptProject` is called.
+ */
+export async function openProjectFile(): Promise<File | null> {
+  try {
+    const data = await invoke<ArrayBuffer | number[]>("open_project");
+    const bytes = new Uint8Array(data);
+    return bytes.length ? new File([bytes], "project.foliq") : null;
+  } catch (error) {
+    throw nativeError(error);
+  }
+}
+
+/** Makes the file that was just opened this project's own file. */
+export async function adoptProject(
+  id: string,
+  revision: number,
+): Promise<{ name: string; revision: number } | null> {
+  return invoke("adopt_project", { id, revision });
 }
 
 /** The file this project was last saved to, or null if it has none. */
@@ -58,7 +83,7 @@ export async function projectFile(
   return invoke("project_file", { id });
 }
 
-/** Forgets the current file. Call whenever a different project is opened. */
+/** Forgets the current file, so the next save asks for one. */
 export async function releaseProject(): Promise<void> {
   await invoke("release_project");
 }
