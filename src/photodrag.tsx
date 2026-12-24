@@ -9,6 +9,8 @@ type Target = {
   place: DropPlace;
   /** It cannot go here, so the place is not shown as one. */
   refused?: boolean;
+  /** The photo does not suit this frame: only with Control held. */
+  misfit?: boolean;
 };
 
 const distance = 5;
@@ -51,7 +53,7 @@ function scrollSpreads(x: number, y: number) {
  */
 export function usePhotoDrag(
   /** Without a place when the photo is dropped where it cannot go. */
-  onDrop: (id: string, place?: DropPlace) => void,
+  onDrop: (id: string, place?: DropPlace, misfit?: boolean) => void,
   find: (
     x: number,
     y: number,
@@ -63,6 +65,7 @@ export function usePhotoDrag(
     y: number;
     url?: string;
     count: number;
+    misfit: boolean;
   } | null>(null);
   const drop = useRef(onDrop);
   drop.current = onDrop;
@@ -80,16 +83,27 @@ export function usePhotoDrag(
     const from = { x: event.clientX, y: event.clientY };
     let dragging = false,
       cancelled = false;
+    let anyway = event.ctrlKey;
     let target: Target | null | undefined;
     const aim = (next: typeof target) => {
-      if (target?.element === next?.element) return;
-      target?.element.classList.remove("drop-target");
+      if (
+        target?.element === next?.element &&
+        !target?.misfit === !next?.misfit
+      )
+        return;
+      target?.element.classList.remove("drop-target", "misfit");
       next?.element.classList.add("drop-target");
+      next?.element.classList.toggle("misfit", !!next.misfit);
       target = next;
+      setGhost((ghost) => ghost && { ...ghost, misfit: !!next?.misfit });
     };
     let at = from;
-    const look = () => {
+    const spot = () => {
       const next = find(at.x, at.y, photo.id);
+      return next && { ...next, misfit: next.misfit && !anyway };
+    };
+    const look = () => {
+      const next = spot();
       aim(next?.refused ? undefined : next);
     };
     // Also while the pointer rests at the end of the panel.
@@ -111,6 +125,8 @@ export function usePhotoDrag(
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("blur", end);
       window.removeEventListener("keydown", key, true);
+      window.removeEventListener("keyup", key, true);
+      window.removeEventListener("contextmenu", menu, true);
       stop.current = null;
     };
     const move = (e: globalThis.PointerEvent) => {
@@ -122,15 +138,21 @@ export function usePhotoDrag(
         return;
       dragging = true;
       document.body.classList.add("dragging-photo");
-      setGhost({ x: e.clientX, y: e.clientY, ...photo });
+      anyway = e.ctrlKey;
+      setGhost({
+        x: e.clientX,
+        y: e.clientY,
+        ...photo,
+        misfit: !!target?.misfit,
+      });
       at = { x: e.clientX, y: e.clientY };
       look();
     };
     const up = (e: globalThis.PointerEvent) => {
       const dropped = dragging && !cancelled;
-      const place = dropped
-        ? find(e.clientX, e.clientY, photo.id)?.place
-        : undefined;
+      at = { x: e.clientX, y: e.clientY };
+      anyway = e.ctrlKey;
+      const over = dropped ? spot() : undefined;
       if (dragging) {
         // The click that ends a drag selects nothing.
         const ignore = (click: MouseEvent) => {
@@ -141,22 +163,34 @@ export function usePhotoDrag(
         setTimeout(() => window.removeEventListener("click", ignore, true));
       }
       end();
-      if (dropped) drop.current(photo.id, place);
+      if (dropped) drop.current(photo.id, over?.place, over?.misfit);
     };
     const key = (e: KeyboardEvent) => {
       if (!dragging) return;
       e.stopPropagation();
       e.preventDefault();
+      if (cancelled) return;
+      if (e.key === "Control") {
+        anyway = e.type === "keydown";
+        look();
+      }
       // The click of the later release must still be ignored.
       if (e.key !== "Escape") return;
       cancelled = true;
       hide();
+    };
+    // On a Mac, pressing with Control held asks for a menu.
+    const menu = (e: MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", end);
     window.addEventListener("blur", end);
     window.addEventListener("keydown", key, true);
+    window.addEventListener("keyup", key, true);
+    window.addEventListener("contextmenu", menu, true);
     stop.current = end;
   }
 
@@ -164,12 +198,13 @@ export function usePhotoDrag(
     start,
     ghost: ghost && (
       <div
-        className="drag-ghost"
+        className={`drag-ghost ${ghost.misfit ? "misfit" : ""}`}
         aria-hidden
         style={{ left: ghost.x, top: ghost.y }}
       >
         {ghost.url && <img src={ghost.url} alt="" />}
         {ghost.count > 1 && <b>{ghost.count}</b>}
+        {ghost.misfit && <small>Hold Control to place anyway</small>}
       </div>
     ),
   };

@@ -23,6 +23,12 @@ export const layoutPresets = [
 
 export const fullBleedLayout = 14;
 
+/** Layouts with a higher number are made for the shapes of the photos. */
+export const layoutInfo = (
+  layout: number,
+): { name: string; edgeToEdge: boolean } =>
+  layoutPresets[layout] ?? { name: "Photo ratio", edgeToEdge: false };
+
 function split(
   area: Rect,
   weights: number[],

@@ -1,5 +1,6 @@
 import { readingOrder } from "./sort.ts";
 import { additionalLayoutRects, layoutPresets } from "./layouts.ts";
+import { firstRatioLayout, ratioLayouts } from "./ratiolayout.ts";
 
 export type Crop = { x: number; y: number; width: number; height: number };
 export type Rect = { x: number; y: number; width: number; height: number };
@@ -200,12 +201,20 @@ export function relayout(
   project: Project,
   variant: number,
 ): Spread {
-  const rects = layoutRects(
-    spread.frames.length,
-    variant,
-    project.fold,
-    spread.side,
-  );
+  const made =
+    variant >= firstRatioLayout
+      ? ratioLayouts(
+          spread.frames.map((f) => {
+            const asset = project.assets.find((a) => a.id === f.assetId);
+            return asset ? asset.width / asset.height : 1;
+          }),
+          project,
+          spread.side,
+        )
+      : [];
+  const rects = made.length
+    ? made[(variant - firstRatioLayout) % made.length].rects
+    : layoutRects(spread.frames.length, variant, project.fold, spread.side);
   return {
     ...spread,
     layout: variant,

@@ -11,7 +11,12 @@ import {
   zoomCrop,
 } from "../src/model.ts";
 import type { Project, Rect, Spread } from "../src/model.ts";
-import { allowsRects, arrange, rankLayouts } from "../src/smartlayout.ts";
+import {
+  allowsRects,
+  arrange,
+  rankLayouts,
+  suitsFrame,
+} from "../src/smartlayout.ts";
 import type { LayoutOption } from "../src/smartlayout.ts";
 import { readingOrder } from "../src/sort.ts";
 
@@ -113,7 +118,7 @@ test("portrait photos get vertical frames and landscape photos horizontal ones",
     );
     if (ratios.length === 3)
       assert.ok(naive.every((n) => best.cropLoss <= n.loss + 1e-9));
-    for (const o of options) {
+    for (const o of options.filter((o) => naive[o.spread.layout])) {
       const { loss, wrong } = naive[o.spread.layout];
       assert.ok(o.cropLoss + o.mismatched / 2 <= loss + wrong / 2 + 1e-9);
     }
@@ -200,8 +205,13 @@ test("every layout that was possible before is still listed, once", () => {
             const options = rankLayouts(p.spreads[0], p, mode);
             check(p, options);
             const listed = options.map((o) => geometry(o.spread.frames));
-            assert.equal(listed.length, expected.size);
-            assert.deepEqual(new Set(listed), expected);
+            assert.equal(listed.length, new Set(listed).size);
+            for (const key of expected) assert.ok(listed.includes(key));
+            const made = options.filter((o) => !layoutPresets[o.spread.layout]);
+            assert.equal(made.length, listed.length - expected.size);
+            assert.ok(made.length > 0 && made.length <= 8);
+            // Nothing is cropped in the layouts made for these photos.
+            assert.ok(made.every((o) => o.cropLoss < 1e-9));
             assert.ok(
               options.every(
                 (o, i) => !i || o.cost >= options[i - 1].cost - 1e-8,
@@ -289,4 +299,55 @@ test("locked and empty spreads have no options", () => {
     [],
   );
   assert.deepEqual(rankLayouts({ ...p.spreads[0], frames: [] }, p, "fit"), []);
+});
+
+test("layouts in the shape of the photos come first, and stay on the paper apart from each other", () => {
+  for (const mode of ["fit", "order"] as const)
+    for (const [pageWidth, pageHeight] of [
+      [12, 12],
+      [11, 8.5],
+      [8, 12],
+    ])
+      for (const ratios of [
+        [landscape, landscape, landscape, portrait],
+        [landscape, portrait, landscape],
+        [portrait, portrait, landscape, landscape],
+        [landscape, landscape, landscape, landscape, landscape, landscape],
+        [1, portrait, landscape, 16 / 9, 3 / 4, 1, landscape, portrait],
+      ]) {
+        const p = album(ratios, { pageWidth, pageHeight });
+        const options = rankLayouts(p.spreads[0], p, mode);
+        assert.ok(options[0].cropLoss < 1e-9, `${ratios} ${pageWidth}`);
+        for (const o of options.filter((o) => !layoutPresets[o.spread.layout]))
+          o.spread.frames.forEach((f, i) => {
+            assert.ok(f.crop.width > 1 - 1e-9 && f.crop.height > 1 - 1e-9);
+            for (const g of o.spread.frames.slice(i + 1))
+              assert.ok(
+                f.x + f.width < g.x ||
+                  g.x + g.width < f.x ||
+                  f.y + f.height < g.y ||
+                  g.y + g.height < f.y,
+              );
+          });
+      }
+});
+
+test("a frame takes photos of about its shape, or as unsuitable as the one it has", () => {
+  const p = album([portrait, landscape, 1, 4 / 3, 3]);
+  const [tall, wide, square, four, strip] = p.assets;
+  const frame = (ratio: number) => ({
+    x: 0,
+    y: 0,
+    width: ratio / 4,
+    height: 0.5,
+  });
+  const suits = (a: typeof tall, ratio: number, now?: typeof tall) =>
+    suitsFrame(a, frame(ratio), now, p);
+  assert.ok(suits(tall, portrait) && suits(wide, landscape));
+  assert.ok(suits(four, landscape) && suits(square, landscape));
+  assert.ok(!suits(tall, landscape) && !suits(wide, portrait));
+  assert.ok(!suits(tall, landscape, wide) && !suits(strip, landscape, wide));
+  // A very wide frame that already crops a landscape photo takes another one.
+  assert.ok(!suits(wide, 2.6) && suits(wide, 2.6, wide));
+  assert.ok(!suits(tall, 2.6, wide) && suits(wide, 2.6, tall));
 });

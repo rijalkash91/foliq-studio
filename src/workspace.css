@@ -995,6 +995,15 @@ select:focus-visible {
 .photo-frame.drop-target {
   z-index: 3;
 }
+.photo-frame.drop-target.misfit {
+  outline-color: #e5484d;
+}
+.photo-frame.drop-target.misfit::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  background: rgb(229 72 77 / 38%);
+}
 .dragging-photo,
 .dragging-photo * {
   cursor: grabbing !important;
@@ -1053,6 +1062,20 @@ select:focus-visible {
   border-radius: 6px;
   opacity: 0.9;
   box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+.drag-ghost.misfit img {
+  border-color: #e5484d;
+}
+.drag-ghost small {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  padding: 3px 7px;
+  color: #fff;
+  font-size: 11px;
+  white-space: nowrap;
+  background: #b4262b;
+  border-radius: 5px;
 }
 .drag-ghost b {
   position: absolute;

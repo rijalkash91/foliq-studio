@@ -1,6 +1,7 @@
 import { layoutPresets } from "./layouts.ts";
 import { fitCrop, layoutRects, placeFrame } from "./model.ts";
-import type { Project, Rect, Spread } from "./model.ts";
+import type { Asset, Project, Rect, Spread } from "./model.ts";
+import { firstRatioLayout, photoOrders, ratioLayouts } from "./ratiolayout.ts";
 import { readingOrder } from "./sort.ts";
 
 /**
@@ -33,6 +34,32 @@ const handCropCost = 0.25;
 /** The part that is lost when one shape fills the other. */
 const loss = (a: number, b: number) => 1 - Math.min(a / b, b / a);
 const orientation = (ratio: number) => (ratio < 0.9 ? -1 : ratio > 1.1 ? 1 : 0);
+
+/** Hiding more than this of a photo is too much to do without asking. */
+const mostLoss = 0.35;
+
+/**
+ * Whether a photo suits a frame. A frame that is just as unsuitable for the photo
+ * in it now takes any photo of that shape.
+ */
+export function suitsFrame(
+  photo: Asset,
+  rect: Rect,
+  current: Asset | undefined,
+  project: Pick<Project, "pageWidth" | "pageHeight">,
+): boolean {
+  const target =
+    (rect.width * project.pageWidth * 2) / (rect.height * project.pageHeight);
+  const hidden = (a: Asset) => loss(a.width / a.height, target);
+  const turned = (a: Asset) =>
+    orientation(a.width / a.height) * orientation(target) < 0;
+  if (!turned(photo) && hidden(photo) <= mostLoss) return true;
+  return (
+    !!current &&
+    hidden(photo) <= hidden(current) + 0.01 &&
+    turned(photo) <= turned(current)
+  );
+}
 
 /** The same for the same places, in whatever order they are listed. */
 export const placesKey = (rects: Rect[]) =>
@@ -71,6 +98,8 @@ export function arrange(
   rects: Rect[],
   layout: number,
   mode: Arrangement,
+  /** The photo for each place, both in reading order, if that is settled. */
+  settled?: number[],
 ): LayoutOption | null {
   const n = spread.frames.length;
   if (!n || n > 8 || rects.length !== n) return null;
@@ -106,7 +135,8 @@ export function arrange(
     }),
   );
   const chosen =
-    mode === "order" ? photos.map((_, i) => i) : bestAssignment(pairs);
+    settled ??
+    (mode === "order" ? photos.map((_, i) => i) : bestAssignment(pairs));
 
   const frames = [...spread.frames];
   let cost = 0,
@@ -168,9 +198,45 @@ function bestAssignment(pairs: { cost: number }[][]): number[] {
   return chosen;
 }
 
+/** The most layouts made for the shapes of the photos that are offered. */
+const mostRatioLayouts = 8;
+
+/** Layouts in which every frame has the shape of its photo. */
+function ratioOptions(
+  spread: Spread,
+  project: Project,
+  mode: Arrangement,
+): LayoutOption[] {
+  const ratios = readingOrder(spread.frames).flatMap((i) => {
+    const id = spread.frames[i].assetId;
+    const asset = project.assets.find((a) => a.id === id);
+    return asset ? [asset.width / asset.height] : [];
+  });
+  if (!ratios.length || ratios.length !== spread.frames.length) return [];
+  const orders =
+    mode === "order" ? [ratios.map((_, i) => i)] : photoOrders(ratios);
+  return orders.flatMap((order) =>
+    ratioLayouts(
+      order.map((i) => ratios[i]),
+      project,
+      spread.side,
+    ).flatMap(({ rects, cost }, i) => {
+      const layout = firstRatioLayout + i;
+      const option = arrange(spread, project, rects, layout, mode, order);
+      return option ? [{ ...option, cost: option.cost + cost }] : [];
+    }),
+  );
+}
+
+const byCost = (a: LayoutOption, b: LayoutOption) =>
+  // Differences this small are only rounding.
+  Math.round(a.cost * 1e9) - Math.round(b.cost * 1e9) ||
+  a.spread.layout - b.spread.layout;
+
 /**
- * Every layout that is possible for a spread, the best one first. Layouts with
- * the same places are listed once. Equal ones keep the order of the presets.
+ * Every layout that is possible for a spread, the best one first: the fixed ones
+ * and some made for the shapes of these photos. Layouts with the same places are
+ * listed once. Equal ones keep the order of the presets.
  */
 export function rankLayouts(
   spread: Spread,
@@ -192,10 +258,13 @@ export function rankLayouts(
     const option = arrange(spread, project, rects, layout, mode);
     if (option) options.set(key, option);
   });
-  return [...options.values()].sort(
-    (a, b) =>
-      // Differences this small are only rounding.
-      Math.round(a.cost * 1e9) - Math.round(b.cost * 1e9) ||
-      a.spread.layout - b.spread.layout,
-  );
+  let made = 0;
+  for (const option of ratioOptions(spread, project, mode).sort(byCost)) {
+    if (made === mostRatioLayouts) break;
+    const key = placesKey(option.spread.frames);
+    if (options.has(key)) continue;
+    options.set(key, option);
+    made++;
+  }
+  return [...options.values()].sort(byCost);
 }

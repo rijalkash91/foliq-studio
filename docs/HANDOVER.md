@@ -62,6 +62,18 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## Layouts in the shape of the photos, and a warning for photos that do not suit a frame
+
+Asked for by the owner on 24 December 2026.
+
+- `src/ratiolayout.ts` makes layouts from the shapes of the photos on a spread: rows or columns on each page, sized so that nothing is cropped. `rankLayouts` offers up to eight of them (named **Photo ratio**) next to the fixed ones. Their cost is only for empty paper and very small photos, so they normally come first. Auto design, removing and moving photos use the same ranking.
+- Their layout numbers start at 18 (`firstRatioLayout`) and count through the list for the photos in their order; `relayout` makes the same places again. The file format is unchanged. An older build opens such a spread as it is and only uses a fixed layout when it lays it out again.
+- With **Best fit** and up to five photos every mix of upright, square and wide photos is tried, otherwise only the given order and sorted by shape. Photos of one kind keep their order.
+- **Layout ›** first goes to the best layout when the spread was not gone through yet, and then onwards.
+- `suitsFrame`: a photo does not suit a frame of the other orientation, or one that hides more than 35 % of it, unless the photo there now fits no better. Dropping a library photo on such a frame, or swapping two photos when either would not suit, is shown in red and refused. With **Control** held the drop goes through; it can be pressed before or during the drag, and the menu that Control-click asks for is suppressed.
+- Not checked: adding a photo to a spread or moving it to another one, because these lay the spread out again, and swapping with Option and an arrow key.
+- A frame that was overridden is not protected: another layout with **Best fit** may move the photo again (DEV-007).
+
 ## DEV-015 Move a photo to another spread
 
 - The same grip, dropped on a spread in the spread panel, moves the photo there. **Move to spread** in Photo settings does the same without dragging. Dropping on a photo of the open spread still swaps (DEV-014).

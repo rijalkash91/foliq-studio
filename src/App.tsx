@@ -112,7 +112,7 @@ import { convertProject } from "./convert.ts";
 import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
-import { fullBleedLayout, layoutPresets } from "./layouts.ts";
+import { fullBleedLayout, layoutInfo } from "./layouts.ts";
 import { maxSpreads, planAutoDesign, planPageChange } from "./autodesign.ts";
 import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
@@ -121,7 +121,7 @@ import type { SortBy } from "./sort.ts";
 import { placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
-import { arrange, placesKey, rankLayouts } from "./smartlayout.ts";
+import { arrange, placesKey, rankLayouts, suitsFrame } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
 import SortMenu from "./SortMenu.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
@@ -1668,10 +1668,15 @@ export default function App() {
     const index = layoutOptions.findIndex(
       (option) => option.key === activeGeometry,
     );
+    // The first step forward goes to the best layout, not to the one after
+    // whatever the spread has now. From there it goes through all of them.
+    const first = delta > 0 && index && !layoutBases.current.has(active);
     applyLayout(
       layoutOptions[
-        (Math.max(index, 0) + delta + layoutOptions.length) %
-          layoutOptions.length
+        first
+          ? 0
+          : (Math.max(index, 0) + delta + layoutOptions.length) %
+            layoutOptions.length
       ].spread,
     );
   }
@@ -1710,14 +1715,35 @@ export default function App() {
     if (frameId && ids.length === 1) dropAsset(assetId, frameId);
     else addPhotos(ids, spread);
   }
+  const assetById = (id?: string) => project.assets.find((a) => a.id === id);
+  const frameById = (id?: string) => active?.frames.find((f) => f.id === id);
+  const misfitMessage =
+    "This photo’s shape does not suit that frame, so nothing changed. Hold Control while you drop it to place it anyway.";
   const photoDrag = usePhotoDrag(
-    (id, place) =>
-      place &&
-      dropOnSpread(
-        id,
-        project.spreads.find((s) => s.id === place.spreadId) ?? active,
-        place.frameId,
-      ),
+    (id, place, misfit) => {
+      if (misfit) notify(misfitMessage);
+      else if (place)
+        dropOnSpread(
+          id,
+          project.spreads.find((s) => s.id === place.spreadId) ?? active,
+          place.frameId,
+        );
+    },
+    (x, y, id) => {
+      const target = placeAt(x, y);
+      const frame = frameById(target?.place.frameId),
+        photo = assetById(id);
+      // Several photos are added to the spread instead of replacing this one.
+      const several = selectedAssets.includes(id) && selectedAssets.length > 1;
+      if (!target || !frame || !photo || several) return target;
+      const misfit = !suitsFrame(
+        photo,
+        frame,
+        assetById(frame.assetId),
+        project,
+      );
+      return { ...target, misfit };
+    },
   );
   /** Two photos of the open spread change places, as one step. */
   function swapWith(id: string, other: string) {
@@ -1767,8 +1793,12 @@ export default function App() {
     );
   }
   const placedDrag = usePhotoDrag(
-    (id, place) => {
-      if (place?.frameId) swapWith(id, place.frameId);
+    (id, place, misfit) => {
+      if (misfit)
+        notify(
+          "These photos do not suit each other’s frames, so nothing changed. Hold Control while you drop to swap them anyway.",
+        );
+      else if (place?.frameId) swapWith(id, place.frameId);
       else if (place?.spreadId) moveToSpread(id, place.spreadId);
       else
         notify(
@@ -1787,7 +1817,19 @@ export default function App() {
         frameId === id ||
         spreadId === active?.id ||
         (!!spread && !!refusal(spread));
-      return { ...target, refused };
+      const from = frameById(id),
+        to = frameById(frameId);
+      const one = assetById(from?.assetId),
+        other = assetById(to?.assetId);
+      // Both photos get another frame.
+      const misfit =
+        !refused &&
+        !!(from && to && one && other) &&
+        !(
+          suitsFrame(one, to, other, project) &&
+          suitsFrame(other, from, one, project)
+        );
+      return { ...target, refused, misfit };
     },
   );
   function addPhotos(ids: string[], spread = active) {
@@ -2141,7 +2183,7 @@ export default function App() {
             project,
             arrangement,
           ).map(({ spread }) => ({
-            ...layoutPresets[spread.layout],
+            ...layoutInfo(spread.layout),
             index: spread.layout,
             spread,
             key: placesKey(spread.frames),
@@ -3192,7 +3234,7 @@ export default function App() {
                           <div className="quick-layouts">
                             {quickLayouts.map((item) => (
                               <button
-                                key={item.index}
+                                key={item.key}
                                 title={`Apply ${item.name}`}
                                 aria-label={`Apply ${item.name}`}
                                 disabled={active.locked || preview}
@@ -4075,7 +4117,7 @@ export default function App() {
                   <button
                     className={`layout-choice ${isApplied(item.spread) ? "active" : ""}`}
                     aria-pressed={isApplied(item.spread)}
-                    key={item.index}
+                    key={item.key}
                     onClick={() => {
                       applyLayout(item.spread);
                       closeModal();
