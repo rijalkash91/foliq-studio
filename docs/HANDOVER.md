@@ -72,6 +72,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - The Photo settings panel in Essentials lies over the right page, so during a drag it fades and lets the drop through.
 - The grip prevents the default of `mousedown`. Without that WebKit selected text along the way and the swap did not happen in the Mac app, while every Chrome test passed.
 - Choosing another layout with **Best fit** can move swapped photos again; keeping a manual choice is DEV-007.
+- The owner confirmed the grip and the keys in the Mac app (build `2d3c2e6`).
 
 ## DEV-006 Smart Layout
 
