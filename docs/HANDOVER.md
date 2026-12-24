@@ -64,6 +64,8 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 ## W1 Drag spreads in the spread panel
 
+Confirmed by the owner in the Mac app on 24 December 2026 (build `939a445`).
+
 From the owner's list of 24 December 2026; the spec has no task ID for it.
 
 - A spread is dragged in the panel, in both workspaces. A line shows the gap it goes to, only while dragging. Chosen spreads go together and keep their order among themselves (`moveItems` in `src/order.ts`). One undo step; the open spread stays open.
