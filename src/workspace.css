@@ -1983,6 +1983,18 @@ select:focus-visible {
   background: #403c29;
   border-color: #b19760;
 }
+.app .segmented.arrangement button {
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+.inspector-layouts .arrangement {
+  margin-bottom: 12px;
+}
+.app .layout-choice em {
+  margin-left: 8px;
+  color: var(--muted);
+  font-style: normal;
+}
 .layout-browser-toolbar .layout-filters {
   width: auto;
   flex-wrap: wrap;

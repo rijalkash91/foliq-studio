@@ -48,6 +48,7 @@ import {
   BookOpen,
 } from "lucide-react";
 import type {
+  Rect,
   Asset,
   Crop,
   Finding,
@@ -114,8 +115,10 @@ import { fullBleedLayout, layoutPresets } from "./layouts.ts";
 import { maxSpreads, planAutoDesign } from "./autodesign.ts";
 import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
-import { sortSpreads } from "./sort.ts";
+import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
+import { arrange, placesKey, rankLayouts } from "./smartlayout.ts";
+import type { Arrangement } from "./smartlayout.ts";
 import SortMenu from "./SortMenu.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import type { Workspace } from "./WorkspacePicker.tsx";
@@ -593,6 +596,12 @@ export default function App() {
   const [studioInspectorOpen, setStudioInspectorOpen] = useState(true);
   const [retouchSearch, setRetouchSearch] = useState("");
   const [storyDensity, setStoryDensity] = useState(3);
+  /** How photos are put into another layout. */
+  const [arrangement, setArrangement] = useState<Arrangement>(() =>
+    localStorage.getItem("foliq-arrangement") === "order" ? "order" : "fit",
+  );
+  /** For a spread that got its layout here: the spread it was before. */
+  const layoutBases = useRef(new WeakMap<Spread, Spread>());
   const [layoutFilter, setLayoutFilter] = useState<
     "all" | "bleed" | "favourites"
   >("all");
@@ -1590,9 +1599,9 @@ export default function App() {
     if (!active || active.locked || preview) return;
     if (!layoutOptions.length) return;
     const index = layoutOptions.findIndex(
-      (option) => option.key === geometryKey(active),
+      (option) => option.key === activeGeometry,
     );
-    changeSpread(
+    applyLayout(
       layoutOptions[
         (Math.max(index, 0) + delta + layoutOptions.length) %
           layoutOptions.length
@@ -1733,8 +1742,12 @@ export default function App() {
         before.includes(s) ? sorted.spreads[before.indexOf(s)] : s,
       ),
     });
+    // Another layout must not undo the order that was just asked for.
+    const keep =
+      arrangement === "fit" ? " Other layouts now keep this order." : "";
+    chooseArrangement("order");
     notify(
-      `Photos ${before.length > 1 ? `of ${before.length} spreads ` : ""}sorted by ${by === "captured" ? "capture time" : "file name"}.${note}${
+      `Photos ${before.length > 1 ? `of ${before.length} spreads ` : ""}sorted by ${by === "captured" ? "capture time" : "file name"}.${note}${keep}${
         sorted.reshaped
           ? ` Check the crop of ${sorted.reshaped} photo${sorted.reshaped > 1 ? "s" : ""} in a frame of another shape.`
           : ""
@@ -1938,35 +1951,82 @@ export default function App() {
       notify(errorMessage(error));
     }
   }
-  const geometryKey = (spread: Spread) =>
-    JSON.stringify(
-      spread.frames.map(({ x, y, width, height }) => ({ x, y, width, height })),
-    );
-  const optionsByGeometry = new Map<
-    string,
-    {
-      index: number;
-      name: string;
-      edgeToEdge: boolean;
-      spread: Spread;
-      key: string;
-    }
-  >();
-  if (active?.frames.length) {
-    layoutPresets.forEach((preset, index) => {
-      const spread = relayout(active, project, index);
-      const key = geometryKey(spread);
-      const previous = optionsByGeometry.get(key);
-      if (!previous || (preset.edgeToEdge && !previous.edgeToEdge)) {
-        optionsByGeometry.set(key, { ...preset, index, spread, key });
-      }
-    });
-  }
-  const layoutOptions = [...optionsByGeometry.values()];
-  const activeGeometry = active ? geometryKey(active) : "";
-  const favouriteKeys = new Set(
-    savedTemplates.map((t) => JSON.stringify(t.rects)),
+  // Going through the layouts always starts from the spread as it was before,
+  // so the options keep their order and nothing adds up on the way.
+  const layoutBase = active && (layoutBases.current.get(active) ?? active);
+  const layoutOptions = useMemo(
+    () =>
+      layoutBase
+        ? rankLayouts(
+            { ...layoutBase, locked: false },
+            project,
+            arrangement,
+          ).map(({ spread }) => ({
+            ...layoutPresets[spread.layout],
+            index: spread.layout,
+            spread,
+            key: placesKey(spread.frames),
+          }))
+        : [],
+    // Only what the ranking reads, so that it does not run on every render.
+    [
+      layoutBase,
+      project.assets,
+      project.fold,
+      project.pageWidth,
+      project.pageHeight,
+      arrangement,
+    ],
   );
+  const activeGeometry = active ? placesKey(active.frames) : "";
+  /** The same places, and every photo where this option puts it. */
+  const isApplied = (option: Spread) =>
+    !!active &&
+    activeGeometry === placesKey(option.frames) &&
+    readingOrder(active.frames).every(
+      (place, i) =>
+        active.frames[place].id ===
+        option.frames[readingOrder(option.frames)[i]].id,
+    );
+  function applyLayout(option: Spread) {
+    if (!active || !layoutBase || active.locked || preview) return;
+    const next = { ...option, locked: active.locked };
+    layoutBases.current.set(next, layoutBase);
+    changeSpread(next);
+  }
+  function chooseArrangement(next: Arrangement) {
+    setArrangement(next);
+    localStorage.setItem("foliq-arrangement", next);
+  }
+  const arrangementSwitch = (
+    <div
+      className="segmented arrangement"
+      role="group"
+      aria-label="Photo order"
+    >
+      {(
+        [
+          [
+            "fit",
+            "Best fit",
+            "Photos may change places, so portrait photos get vertical frames and less is cropped",
+          ],
+          ["order", "Keep order", "Photos stay in their order"],
+        ] as const
+      ).map(([value, label, title]) => (
+        <button
+          key={value}
+          title={title}
+          aria-pressed={arrangement === value}
+          className={arrangement === value ? "active" : ""}
+          onClick={() => chooseArrangement(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+  const favouriteKeys = new Set(savedTemplates.map((t) => placesKey(t.rects)));
   const favourite = favouriteKeys.has(activeGeometry);
   const visibleLayouts = layoutOptions.filter((item) => {
     if (layoutFilter === "bleed") return item.edgeToEdge;
@@ -1980,20 +2040,14 @@ export default function App() {
   if (fullBleed && !quickLayouts.includes(fullBleed))
     quickLayouts.push(fullBleed);
   else if (layoutOptions.length > 5) quickLayouts.push(layoutOptions[5]);
-  function templateFits(rects: { x: number; width: number }[]) {
-    if (!active || rects.length !== active.frames.length) return false;
-    return rects.every((rect) => {
-      const right = rect.x + rect.width;
-      if (active.side === "opening") return rect.x >= 0.5;
-      if (active.side === "closing") return right <= 0.500001;
-      return project.fold === "across" || rect.x >= 0.5 || right <= 0.500001;
-    });
-  }
+  const fitTemplate = (rects: Rect[]) =>
+    layoutBase &&
+    arrange(layoutBase, project, rects, layoutBase.layout, arrangement);
   function toggleFavourite() {
     if (!active) return;
     if (favourite) {
       const next = savedTemplates.filter(
-        (t) => JSON.stringify(t.rects) !== geometryKey(active),
+        (t) => placesKey(t.rects) !== activeGeometry,
       );
       setSavedTemplates(next);
       localStorage.setItem("foliq-templates", JSON.stringify(next));
@@ -2838,6 +2892,7 @@ export default function App() {
                           <h3>
                             Layouts <small>{layoutOptions.length}</small>
                           </h3>
+                          {arrangementSwitch}
                           <div className="quick-layouts">
                             {quickLayouts.map((item) => (
                               <button
@@ -2846,12 +2901,9 @@ export default function App() {
                                 aria-label={`Apply ${item.name}`}
                                 disabled={active.locked || preview}
                                 className={
-                                  geometryKey(item.spread) ===
-                                  geometryKey(active)
-                                    ? "active"
-                                    : ""
+                                  isApplied(item.spread) ? "active" : ""
                                 }
-                                onClick={() => changeSpread(item.spread)}
+                                onClick={() => applyLayout(item.spread)}
                               >
                                 <AlbumCanvas
                                   project={project}
@@ -3510,7 +3562,9 @@ export default function App() {
           }
           subtitle={
             modal === "layouts"
-              ? "Choose a layout for this spread. Your photo order stays the same."
+              ? arrangement === "fit"
+                ? "The layouts that suit these photos come first. Photos may change places."
+                : "The layouts that suit these photos come first. Your photo order stays the same."
               : modal === "export"
                 ? `Screen proof · Revision ${project.revision}`
                 : undefined
@@ -3664,6 +3718,7 @@ export default function App() {
                   {active.frames.length} photos ·{" "}
                   {project.fold === "avoid" ? "Fold protected" : "Across fold"}
                 </span>
+                {arrangementSwitch}
                 <div
                   className="segmented layout-filters"
                   role="group"
@@ -3696,13 +3751,13 @@ export default function App() {
                 </p>
               )}
               <div className="layout-gallery">
-                {visibleLayouts.map((item) => (
+                {visibleLayouts.map((item, i) => (
                   <button
-                    className={`layout-choice ${activeGeometry === item.key ? "active" : ""}`}
-                    aria-pressed={activeGeometry === item.key}
+                    className={`layout-choice ${isApplied(item.spread) ? "active" : ""}`}
+                    aria-pressed={isApplied(item.spread)}
                     key={item.index}
                     onClick={() => {
-                      changeSpread(item.spread);
+                      applyLayout(item.spread);
                       closeModal();
                     }}
                   >
@@ -3714,7 +3769,8 @@ export default function App() {
                     />
                     <span>
                       {item.name}
-                      {activeGeometry === item.key && <Check size={14} />}
+                      {layoutFilter === "all" && !i && <em>Best match</em>}
+                      {isApplied(item.spread) && <Check size={14} />}
                     </span>
                   </button>
                 ))}
@@ -3734,23 +3790,10 @@ export default function App() {
                       <button
                         key={i}
                         className="button"
-                        disabled={!templateFits(t.rects)}
+                        disabled={!fitTemplate(t.rects)}
                         onClick={() => {
-                          changeSpread({
-                            ...active,
-                            frames: active.frames.map((f, j) => {
-                              const a = project.assets.find(
-                                (a) => a.id === f.assetId,
-                              );
-                              return {
-                                ...f,
-                                ...t.rects[j],
-                                crop: a
-                                  ? fitCrop(a, t.rects[j], project)
-                                  : f.crop,
-                              };
-                            }),
-                          });
+                          const option = fitTemplate(t.rects);
+                          if (option) applyLayout(option.spread);
                           closeModal();
                         }}
                       >

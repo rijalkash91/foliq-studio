@@ -238,6 +238,10 @@ test("clear is undoable and layout browsing uses actual photos, preserves photo 
   await page.getByRole("button", { name: "Favourites", exact: true }).click();
   await expect(page.locator(".layout-choice")).toHaveCount(1);
   await page.getByRole("button", { name: "All", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Keep order" })
+    .click();
   await page.locator(".layout-choice").nth(2).click();
   await saved(page);
   expect(

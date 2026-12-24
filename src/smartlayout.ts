@@ -34,6 +34,15 @@ const handCropCost = 0.25;
 const loss = (a: number, b: number) => 1 - Math.min(a / b, b / a);
 const orientation = (ratio: number) => (ratio < 0.9 ? -1 : ratio > 1.1 ? 1 : 0);
 
+/** The same for the same places, in whatever order they are listed. */
+export const placesKey = (rects: Rect[]) =>
+  JSON.stringify(
+    readingOrder(rects).map((i) => {
+      const { x, y, width, height } = rects[i];
+      return [x, y, width, height];
+    }),
+  );
+
 /** Whether the project allows photos in these places. */
 export function allowsRects(
   rects: Rect[],
@@ -177,7 +186,7 @@ export function rankLayouts(
       project.fold,
       spread.side,
     );
-    const key = JSON.stringify(readingOrder(rects).map((i) => rects[i]));
+    const key = placesKey(rects);
     // The name of an edge-to-edge layout says more about the same places.
     if (options.has(key) && !preset.edgeToEdge) return;
     const option = arrange(spread, project, rects, layout, mode);
