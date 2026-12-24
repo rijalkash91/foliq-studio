@@ -152,6 +152,7 @@ import {
 import type { Edges, Lines } from "./arrange.ts";
 import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
+import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
 import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
@@ -217,7 +218,10 @@ const shortcuts: [string, string][] = [
     mac ? "⌥⇧← ⌥⇧→" : "Alt+Shift+← →",
     "Move the photo a little, or the spread after clicking it in the panel",
   ],
-  ["← →", "Previous or next spread"],
+  [
+    `← →, two-finger swipe, ${mac ? "⇧ wheel" : "Shift+wheel"}`,
+    "Previous or next spread",
+  ],
   ["↑ ↓", "Previous or next layout"],
   ["Tab", "Focus and back, from the canvas"],
   [withCommand("D"), "Deselect everything, like a click on an empty area"],
@@ -822,6 +826,8 @@ export default function App() {
   const [incoming, setIncoming] = useState<OpenedAlbum | null>(null);
   const [saveState, setSaveState] = useState("Opening local album…"),
     [toast, setToast] = useState(""),
+    /** Counts, so that the same message again stays as long as the first. */
+    [notices, setNotices] = useState(0),
     [busy, setBusy] = useState(""),
     [filter, setFilter] = useState(""),
     [search, setSearch] = useState("");
@@ -1058,7 +1064,10 @@ export default function App() {
   const used = new Set(
     project.spreads.flatMap((s) => s.frames.map((f) => f.assetId)),
   );
-  const notify = (message: string) => setToast(message);
+  const notify = (message: string) => {
+    setToast(message);
+    setNotices((n) => n + 1);
+  };
   const file = savedFile?.id === project.id ? savedFile : null;
   // Older projects contain their photos, and every save writes all of them.
   const autosaves = desktop && !!file?.linked && isLinked(project, photos);
@@ -1306,7 +1315,7 @@ export default function App() {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 5500);
     return () => clearTimeout(timer);
-  }, [toast]);
+  }, [toast, notices]);
   useEffect(() => {
     const onBefore = (e: BeforeUnloadEvent) => {
       if (
@@ -2842,6 +2851,40 @@ export default function App() {
     const next = project.spreads[index + delta];
     if (next) navigate(next.id);
   }
+  const [stage, setStage] = useState<HTMLDivElement | null>(null);
+  const swipe = useRef<(delta: number) => void>(moveSpread);
+  swipe.current = moveSpread;
+  useEffect(() => {
+    if (!stage) return;
+    const step = swipes();
+    // The wheel event does not always tell which buttons are pressed.
+    let held = false;
+    const press = () => (held = true),
+      release = () => (held = false);
+    const wheel = (e: globalThis.WheelEvent) => {
+      // With Control it is a pinch.
+      if (e.ctrlKey) return;
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))
+        // Otherwise a browser may go back a page.
+        e.preventDefault();
+      // Not while something is dragged.
+      if (held) return;
+      const delta = step(e);
+      if (delta) swipe.current(delta);
+    };
+    stage.addEventListener("wheel", wheel, { passive: false });
+    stage.addEventListener("pointerdown", press, true);
+    // Of the window only: capturing would also catch each control that blurs.
+    window.addEventListener("blur", release);
+    const ends = ["pointerup", "pointercancel"];
+    for (const end of ends) window.addEventListener(end, release, true);
+    return () => {
+      stage.removeEventListener("wheel", wheel);
+      stage.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("blur", release);
+      for (const end of ends) window.removeEventListener(end, release, true);
+    };
+  }, [stage]);
   function showPageContext(id: string, x: number, y: number, frameId?: string) {
     const i = project.spreads.findIndex((s) => s.id === id);
     if (!frameId && i !== 0 && i !== project.spreads.length - 1) return;
@@ -3482,7 +3525,7 @@ export default function App() {
                   : "Height of the spreads",
               )}
               <div className="canvas-column">
-                <div className="canvas-stage" tabIndex={0}>
+                <div className="canvas-stage" ref={setStage} tabIndex={0}>
                   <div className="canvas-caption">
                     <div className="spread-navigation">
                       {buttonIcon(

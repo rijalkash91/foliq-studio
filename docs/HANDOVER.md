@@ -14,6 +14,10 @@ Updated: 24 December 2026
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
 
+## Swipe between spreads
+
+Asked for by the owner on 25 December. Over the canvas two fingers sideways, or Shift with a mouse wheel, open the next or previous spread, in every workspace and in Preview. `src/swipe.ts` makes one step of one swipe: macOS keeps sending events while a swipe glides on. A new swipe during that glide counts. Up and down, a pinch, and swiping while something is dragged do nothing. In the Spreads and Photos panels two fingers still scroll the list.
+
 ## Normal and Free Transform
 
 Asked for by the owner on 25 December, to work like SmartAlbums. There is no grip on a photo any more; this replaces what the notes on W5, DEV-014 and DEV-015 say about it.

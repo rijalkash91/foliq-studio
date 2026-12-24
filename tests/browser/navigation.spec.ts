@@ -145,3 +145,66 @@ test("the Export menu offers print only in the Mac app, and works with the keybo
   await page.keyboard.press("Enter");
   await expect(page.getByRole("dialog")).toContainText("Screen proof");
 });
+
+test("a swipe or Shift with the wheel over the canvas changes the spread", async ({
+  page,
+}) => {
+  const at = (n: number) =>
+    expect(page.locator(".spread-navigation strong")).toHaveText(
+      `Spread 0${n} / 6`,
+    );
+  const box = (await page.locator(".canvas-wrap").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  // At once: sent one by one, a busy computer can turn them into several swipes.
+  const swipe = async (dx: number) => {
+    await page.locator(".canvas-wrap").evaluate((wrap, dx) => {
+      for (const part of [0.1, 0.3, 0.4, 0.2])
+        wrap.firstElementChild!.dispatchEvent(
+          new WheelEvent("wheel", {
+            deltaX: dx * part,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+    }, dx);
+    await page.waitForTimeout(300);
+  };
+  await page.locator(".spread-thumb").first().click();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await at(1);
+  await swipe(200);
+  await at(2);
+  await swipe(200);
+  await at(3);
+  await swipe(-200);
+  await at(2);
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(300);
+  await at(2);
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 100);
+  await at(3);
+  await page.waitForTimeout(300);
+  await page.mouse.wheel(0, -100);
+  await at(2);
+  await page.waitForTimeout(300);
+  await page.keyboard.up("Shift");
+  // Nothing before the first one. It works in Preview and after another view.
+  await swipe(-200);
+  await swipe(-200);
+  await at(1);
+  await tabs(page).getByRole("button", { name: "Retouch" }).click();
+  await tabs(page).getByRole("button", { name: "Editor" }).click();
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await swipe(200);
+  await at(2);
+  await page.keyboard.press("Escape");
+  // Not while a photo is dragged.
+  const photo = page.locator(".active-paper .photo-frame").first();
+  await photo.hover();
+  await page.mouse.down();
+  await swipe(200);
+  await at(2);
+  await page.mouse.up();
+});
