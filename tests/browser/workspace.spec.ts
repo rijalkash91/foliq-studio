@@ -187,11 +187,13 @@ test("crop drag uses accurate pointer-to-paper coordinates after every workspace
     const dx = 25,
       dy = 17;
     await page.mouse.move(r.x + r.width * 0.4, r.y + r.height * 0.4);
+    await page.keyboard.down("Alt");
     await page.mouse.down();
     await page.mouse.move(r.x + r.width * 0.4 + dx, r.y + r.height * 0.4 + dy, {
       steps: 5,
     });
     await page.mouse.up();
+    await page.keyboard.up("Alt");
     await saved(page);
     const after = (await snapshot(page)).project.spreads[1].frames[0].crop;
     expect(after.x).toBeCloseTo(

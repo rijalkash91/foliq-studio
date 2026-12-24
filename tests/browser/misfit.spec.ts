@@ -149,10 +149,7 @@ test("swapping an upright and a wide photo is refused in red, unless Control is 
   const before = await stored(page);
   const [a, b] = [of(tall[0]), of(wide[0])];
   const hold = async () => {
-    await page.locator(frame(a.id)).hover();
-    await page.mouse.move(
-      ...(await centre(page, `${frame(a.id)} .photo-grip`)),
-    );
+    await page.mouse.move(...(await centre(page, frame(a.id))));
     await page.mouse.down();
     await page.mouse.move(...(await centre(page, frame(b.id))), { steps: 5 });
   };
@@ -162,9 +159,9 @@ test("swapping an upright and a wide photo is refused in red, unless Control is 
   await expect(page.locator(".toast")).toContainText("do not suit");
   expect((await stored(page)).revision).toBe(before.revision);
 
-  // Also when Control was held from the start.
-  await page.keyboard.down("Control");
+  // Pressing with Control held asks for the menu, so it comes later.
   await hold();
+  await page.keyboard.down("Control");
   await expect(page.locator(".drop-target")).toHaveCount(1);
   await expect(page.locator(".misfit")).toHaveCount(0);
   await page.mouse.up();
@@ -176,8 +173,7 @@ test("swapping an upright and a wide photo is refused in red, unless Control is 
   expect([moved.x, moved.y, moved.width]).toEqual([b.x, b.y, b.width]);
   // Two wide photos swap as before.
   await page.keyboard.press("ControlOrMeta+z");
-  await page.locator(frame(b.id)).hover();
-  await page.mouse.move(...(await centre(page, `${frame(b.id)} .photo-grip`)));
+  await page.mouse.move(...(await centre(page, frame(b.id))));
   await page.mouse.down();
   await page.mouse.move(...(await centre(page, frame(of(wide[1]).id))), {
     steps: 5,

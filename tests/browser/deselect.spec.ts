@@ -83,7 +83,8 @@ test("controls, menus and drags keep the selection", async ({ page }) => {
   await page.getByLabel("Project menu").first().click();
   await page.mouse.click(wrap.x + 4, wrap.y + 4);
   await expectSelected(page, true);
-  // The bars and the inspector work on the selection.
+  // The bars and the inspector, which comes a moment later, work on it.
+  await expect(page.locator(".inspector")).toBeVisible();
   for (const selector of [".layout-bar", ".inspector .panel-title"]) {
     const box = (await page.locator(selector).boundingBox())!;
     await page.mouse.click(box.x + 3, box.y + box.height / 2);

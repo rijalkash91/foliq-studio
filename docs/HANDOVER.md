@@ -14,9 +14,19 @@ Updated: 24 December 2026
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
 
-## Quiet controls on a photo
+## Normal and Free Transform
 
-A selected photo has a line of one pixel and a small dot in each corner. The round grip shows only while the pointer is over the photo, and a short bar only on the side below it. The areas that can be dragged are wider than what shows (sides 7, corners 16, grip 34 pixels).
+Asked for by the owner on 25 December, to work like SmartAlbums. There is no grip on a photo any more; this replaces what the notes on W5, DEV-014 and DEV-015 say about it.
+
+- **Normal:** a click selects. Dragging a photo onto another one swaps them, onto another spread moves it there. Option and drag moves the picture inside its frame (a plain drag did that before).
+- **Free Transform:** a double click, or Enter on the selected photo. Dragging moves the photo anywhere, also over another one; corners and sides resize it, Shift with a corner keeps the shape. Each drag is one undo step. Escape, an empty place or pressing another photo ends it; that press moves nothing.
+- The second press of a double click never drags, swaps or crops (within 500 ms and 6 pixels, `pointerDown` in `App.tsx`).
+- The handles are a box above all photos (`.transform-box`), so a photo behind others can still be held. It does not change what lies on top.
+- **Bring Forward / Send Backward:** right-click a photo on the open spread. One step passes the next photo that it overlaps (`restack`). A dragged photo comes to the front only over a photo that it did not cover before.
+- **Arranged by hand:** `custom` on a spread, set by moving, resizing or stacking, and saved. The field is optional, so older files open as before. On such a spread adding, removing or moving photos leaves the others where they are (a new one goes where there is room, `freePlace`), and Auto design neither continues nor refills it. Choosing a layout, changing the page type, or turning on fold protection while a photo crosses the fold lays it out again. Spreads arranged by hand before this version have no `custom` yet; they get it with the next change by hand.
+- In Essentials, Photo settings comes 0.4 seconds after the click, because it can cover the photo and would catch the second click. It stays away during Free Transform.
+- Pressing with Control held opens the menu. To swap photos that do not suit each other, hold it before letting go.
+- `arrange.spec.ts` compares the pixels of a print with the editor, with an overlap, a changed crop and both orders.
 
 ## BETA-002 Export for print
 

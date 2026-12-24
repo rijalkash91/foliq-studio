@@ -30,6 +30,8 @@ export type Spread = {
   layout: number;
   locked: boolean;
   background: string;
+  /** Arranged by hand: only choosing a layout may move its photos. */
+  custom?: true;
   frames: Frame[];
 };
 export type Project = {
@@ -209,6 +211,10 @@ export function pinFrame(frame: Frame, pinned: boolean): Frame {
   const { pinned: _, ...rest } = frame;
   return pinned ? { ...rest, pinned } : rest;
 }
+/** A spread that got its places from a layout. */
+export function laidOut({ custom: _, ...spread }: Spread): Spread {
+  return spread;
+}
 export function relayout(
   spread: Spread,
   project: Project,
@@ -229,7 +235,7 @@ export function relayout(
     ? made[(variant - firstRatioLayout) % made.length].rects
     : layoutRects(spread.frames.length, variant, project.fold, spread.side);
   return {
-    ...spread,
+    ...laidOut(spread),
     layout: variant,
     frames: spread.frames.map((f, i) => {
       const rect = rects[i],
@@ -601,6 +607,7 @@ export function validateProject(value: unknown): Project {
       !["spread", "opening", "closing"].includes(s.side as string) ||
       !num(s.layout, 0, 1000) ||
       typeof s.locked !== "boolean" ||
+      (s.custom !== undefined && s.custom !== true) ||
       typeof s.background !== "string" ||
       !/^#[a-fA-F0-9]{6}$/.test(s.background) ||
       !Array.isArray(s.frames) ||

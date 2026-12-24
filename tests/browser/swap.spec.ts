@@ -42,10 +42,7 @@ const centre = async (page: Page, selector: string) => {
 };
 const frame = (id: string) => `${canvas} .photo-frame[data-id="${id}"]`;
 const take = async (page: Page, id: string) => {
-  await page.locator(frame(id)).hover();
-  const grip = page.locator(`${frame(id)} .photo-grip`);
-  await expect(grip).toHaveCSS("opacity", "1");
-  await page.mouse.move(...(await centre(page, `${frame(id)} .photo-grip`)));
+  await page.mouse.move(...(await centre(page, frame(id))));
   await page.mouse.down();
 };
 
@@ -56,7 +53,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const name of ["Essentials", "Studio", "Focus"])
-  test(`${name}: the grip swaps two photos, as one step`, async ({ page }) => {
+  test(`${name}: dragging swaps two photos, as one step`, async ({ page }) => {
     const n = await open(page);
     await choose(page, name);
     await saved(page);
@@ -108,7 +105,7 @@ test("a cancelled drag, another place and a locked spread change nothing", async
 
   // Back where it was taken.
   await take(page, a.id);
-  const start = await centre(page, `${frame(a.id)} .photo-grip`);
+  const start = await centre(page, frame(a.id));
   await page.mouse.move(...target, { steps: 4 });
   await page.mouse.move(...start, { steps: 4 });
   await expect(page.locator(".drop-target")).toHaveCount(0);
@@ -122,7 +119,7 @@ test("a cancelled drag, another place and a locked spread change nothing", async
   await page.mouse.up();
   await expect(page.locator(".toast")).toContainText("on another photo");
 
-  // None of these selected a photo; a click on the grip does.
+  // None of these selected a photo; a click does.
   await expect(page.locator(`${canvas} .selected`)).toHaveCount(0);
   await take(page, a.id);
   await page.mouse.up();
@@ -134,20 +131,19 @@ test("a cancelled drag, another place and a locked spread change nothing", async
   await choose(page, "Studio");
   await page.getByRole("button", { name: "Lock spread", exact: true }).click();
   await expect(page.locator(canvas)).toHaveCount(0);
-  await expect(page.locator(".photo-grip")).toHaveCount(0);
 });
 
-test("dragging the photo itself still moves only its crop", async ({
-  page,
-}) => {
+test("dragging a photo with Option moves only its crop", async ({ page }) => {
   const n = await open(page);
   const before = await stored(page);
   const [a, b] = before.spreads[n].frames;
   await page.mouse.move(...(await centre(page, frame(a.id))));
+  await page.keyboard.down("Alt");
   await page.mouse.down();
   await page.mouse.move(...(await centre(page, frame(b.id))), { steps: 5 });
   await expect(page.locator(".drag-ghost")).toHaveCount(0);
   await page.mouse.up();
+  await page.keyboard.up("Alt");
   await saved(page);
   const after = await stored(page);
   expect(after.spreads[n].frames.map((f: any) => f.id)).toEqual(
@@ -219,7 +215,7 @@ test("Option and an arrow key swap the selected photo, and nothing else", async 
   expect(x(await stored(page))).toBe(x(before));
 });
 
-test("the keys work after the search field, also when the grip is clicked", async ({
+test("the keys work after the search field, also when a photo is clicked", async ({
   page,
 }) => {
   const n = await open(page);
@@ -248,7 +244,7 @@ const roomOn = (project: any, n: number) => {
 };
 
 for (const name of ["Essentials", "Studio"])
-  test(`${name}: the grip moves a photo to another spread, as one step`, async ({
+  test(`${name}: dragging moves a photo to another spread, as one step`, async ({
     page,
   }) => {
     const n = await open(page);
@@ -315,7 +311,7 @@ test("Move to spread in Photo settings, until the spread is empty", async ({
   expect(after.revision).toBe(
     before.revision + before.spreads[n].frames.length,
   );
-  // An empty spread takes a photo back, also when it is its only grip.
+  // An empty spread takes a photo back, also when it is its only one.
   await page.locator(thumb(to)).click();
   await take(page, before.spreads[n].frames[0].id);
   await page.mouse.move(...(await centre(page, thumb(n))), { steps: 6 });

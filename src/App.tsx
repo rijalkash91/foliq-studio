@@ -7,13 +7,7 @@ import {
   useState,
   useMemo,
 } from "react";
-import type {
-  CSSProperties,
-  PointerEvent,
-  ReactNode,
-  RefObject,
-  WheelEvent,
-} from "react";
+import type { CSSProperties, PointerEvent, ReactNode, WheelEvent } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -39,7 +33,6 @@ import {
   Leaf,
   LockKeyhole,
   Maximize,
-  Move,
   Moon,
   Plus,
   Redo2,
@@ -149,7 +142,13 @@ import {
   renderPrint,
 } from "./print.ts";
 import MenuButton from "./MenuButton.tsx";
-import { moveRect, overlaps, resizeRect } from "./arrange.ts";
+import {
+  comesForward,
+  freePlace,
+  moveRect,
+  resizeRect,
+  restack,
+} from "./arrange.ts";
 import type { Edges, Lines } from "./arrange.ts";
 import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
@@ -157,7 +156,13 @@ import { peekGap, useSlide } from "./useSlide";
 import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
-import { arrange, placesKey, rankLayouts, suitsFrame } from "./smartlayout.ts";
+import {
+  allowsRects,
+  arrange,
+  placesKey,
+  rankLayouts,
+  suitsFrame,
+} from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
 import SortMenu from "./SortMenu.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
@@ -201,6 +206,8 @@ const shortcuts: [string, string][] = [
     `${withCommand("click")} ${mac ? "⇧click" : "Shift+click"}`,
     "Select several spreads",
   ],
+  ["Double-click", "Move and resize a photo freely, also over another one"],
+  [mac ? "⌥ drag" : "Alt+drag", "Move the picture inside its frame"],
   ["Delete", "Remove the selected photo from the spread"],
   [
     mac ? "⌥← ⌥→ ⌥↑ ⌥↓" : "Alt+← → ↑ ↓",
@@ -314,7 +321,14 @@ function CropImage({
   );
 }
 /** What is being dragged, before it is part of the album. */
-type Draft = { id: string; crop?: Crop; rect?: Rect; lines?: Lines };
+type Draft = {
+  id: string;
+  crop?: Crop;
+  rect?: Rect;
+  lines?: Lines;
+  /** It will lie on top of the others. */
+  front?: boolean;
+};
 const frameEdges: [string, Edges["x"], Edges["y"]][] = [
   ["n", 0, -1],
   ["s", 0, 1],
@@ -337,9 +351,10 @@ function AlbumCanvas({
   guides = false,
   onSelect,
   onCrop,
-  onGrip,
+  onTake,
+  transforming = false,
+  onTransform,
   onArrange,
-  draftRef,
   paperSize,
 }: {
   project: Project;
@@ -351,12 +366,13 @@ function AlbumCanvas({
   guides?: boolean;
   onSelect?: (id: string) => void;
   onCrop?: (id: string, crop: Crop) => void;
-  /** The grip of a photo is pressed, to drag it to another place. */
-  onGrip?: (event: PointerEvent, frame: Frame) => void;
+  /** A photo is pressed, to drag it to another one or another spread. */
+  onTake?: (event: PointerEvent, frame: Frame) => void;
+  /** The selected photo is moved and resized freely, after a double click. */
+  transforming?: boolean;
+  onTransform?: (id: string) => void;
   /** A frame got another place or size by hand. */
   onArrange?: (id: string, rect: Rect) => void;
-  /** Shows a frame in another place while it is dragged by its grip. */
-  draftRef?: RefObject<((draft: Draft | null) => void) | null>;
   paperSize?: { width: number; height: number };
 }) {
   const drag = useRef<{
@@ -368,16 +384,14 @@ function AlbumCanvas({
     crop: Crop;
   } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  if (draftRef) draftRef.current = setDraft;
-  const stopResize = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopResize.current?.(), []);
-  /** Drags a side or a corner of a frame. */
-  const startResize = (
-    event: PointerEvent<HTMLSpanElement>,
+  const stopArrange = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopArrange.current?.(), []);
+  /** Drags a frame, or only a side or a corner of it. */
+  const startArrange = (
+    event: PointerEvent<HTMLElement>,
     frame: Frame,
-    edges: Edges,
+    edges?: Edges,
   ) => {
-    // The photo itself moves its crop.
     event.stopPropagation();
     if (event.button !== 0) return;
     event.preventDefault();
@@ -391,25 +405,33 @@ function AlbumCanvas({
     const move = (e: globalThis.PointerEvent) => {
       const x = e.clientX - from.x,
         y = e.clientY - from.y;
-      if (!rect && Math.hypot(x, y) < 3) return;
-      const next = resizeRect(
-        frame,
-        edges,
-        { x: x / paper.width, y: y / paper.height },
-        // Its own old sides pull as well.
-        spread.frames,
-        spread.side,
-        project,
-        { x: pull / paper.width, y: pull / paper.height },
-        e.shiftKey,
-      );
+      // A side needs less to start than a double click that is not quite still.
+      if (!rect && Math.hypot(x, y) < (edges ? 3 : 5)) return;
+      const by = { x: x / paper.width, y: y / paper.height },
+        reach = { x: pull / paper.width, y: pull / paper.height };
+      // Its own old sides pull as well.
+      const next = edges
+        ? resizeRect(
+            frame,
+            edges,
+            by,
+            spread.frames,
+            spread.side,
+            project,
+            reach,
+            e.shiftKey,
+          )
+        : moveRect(frame, by, spread.frames, spread.side, project, reach);
       rect = next.rect;
       setDraft({
         id: frame.id,
         ...next,
-        crop: asset
-          ? placeFrame(frame, rect, asset, project).frame.crop
-          : frame.crop,
+        front: comesForward(spread.frames, frame, rect),
+        // Moved, it shows exactly the same.
+        crop:
+          edges && asset
+            ? placeFrame(frame, rect, asset, project).frame.crop
+            : frame.crop,
       });
     };
     const end = () => {
@@ -417,7 +439,7 @@ function AlbumCanvas({
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", end);
       window.removeEventListener("keydown", key, true);
-      stopResize.current = null;
+      stopArrange.current = null;
       setDraft(null);
     };
     const up = () => {
@@ -433,11 +455,39 @@ function AlbumCanvas({
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", end);
     window.addEventListener("keydown", key, true);
-    stopResize.current = end;
+    stopArrange.current = end;
   };
+  const press = useRef({ id: "", at: 0, x: 0, y: 0, second: false });
   const pointerDown = (event: PointerEvent<HTMLDivElement>, frame: Frame) => {
     if (!interactive || event.button !== 0) return;
     event.stopPropagation();
+    const last = press.current;
+    const second =
+      last.id === frame.id &&
+      !last.second &&
+      event.timeStamp - last.at < 500 &&
+      Math.hypot(event.clientX - last.x, event.clientY - last.y) < 6;
+    press.current = {
+      id: frame.id,
+      at: event.timeStamp,
+      x: event.clientX,
+      y: event.clientY,
+      second,
+    };
+    if (transforming && selected !== frame.id) {
+      // This press only ends free transform, whatever follows.
+      onSelect?.(frame.id);
+      return;
+    }
+    // The second press of a double click drags nothing.
+    if (second && !transforming) return;
+    // With Option the picture moves inside its frame.
+    if (!event.altKey) {
+      if (transforming) startArrange(event, frame);
+      // Control asks for the menu on a Mac.
+      else if (!event.ctrlKey) onTake?.(event, frame);
+      return;
+    }
     onSelect?.(frame.id);
     const rect = event.currentTarget.getBoundingClientRect();
     drag.current = {
@@ -451,6 +501,10 @@ function AlbumCanvas({
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const { x, y } = press.current;
+    // After moving away the next press is a first one again.
+    if (Math.hypot(event.clientX - x, event.clientY - y) >= 6)
+      press.current.id = "";
     const d = drag.current;
     if (!d) return;
     const c = d.crop;
@@ -493,6 +547,11 @@ function AlbumCanvas({
     drag.current = null;
     setDraft(null);
   };
+  const held =
+    interactive && transforming
+      ? spread.frames.find((f) => f.id === selected)
+      : undefined;
+  const heldAt = held && ((draft?.id === held.id && draft.rect) || held);
   return (
     <div
       className={`album-canvas ${interactive ? "interactive" : ""} ${paperSize ? "active-paper" : ""}`}
@@ -524,12 +583,13 @@ function AlbumCanvas({
           <div
             key={f.id}
             data-id={f.id}
-            className={`photo-frame ${selected === f.id && interactive ? "selected" : ""} ${mine?.rect ? "arranging" : ""}`}
+            className={`photo-frame ${selected === f.id && interactive ? `selected ${transforming ? "transforming" : ""}` : ""} ${mine?.rect ? "arranging" : ""}`}
             style={{
               left: `${current.x * 100}%`,
               top: `${current.y * 100}%`,
               width: `${current.width * 100}%`,
               height: `${current.height * 100}%`,
+              zIndex: mine?.front ? 5 : undefined,
             }}
             tabIndex={interactive ? 0 : undefined}
             role={interactive ? "button" : undefined}
@@ -537,8 +597,19 @@ function AlbumCanvas({
             onKeyDown={(e) => {
               if (interactive && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
-                onSelect?.(f.id);
+                if (e.key === "Enter" && selected === f.id)
+                  onTransform?.(transforming ? "" : f.id);
+                else onSelect?.(f.id);
               }
+            }}
+            onClick={() => interactive && onSelect?.(f.id)}
+            onDoubleClick={() => interactive && onTransform?.(f.id)}
+            onMouseDown={(e) => {
+              if (!interactive) return;
+              // Otherwise WebKit selects text along the way and ends the drag.
+              e.preventDefault();
+              // That also keeps the focus, and a field would keep the keys.
+              e.currentTarget.focus({ preventScroll: true });
             }}
             onPointerDown={(e) => pointerDown(e, f)}
             onPointerMove={pointerMove}
@@ -558,40 +629,43 @@ function AlbumCanvas({
             ) : (
               <div className="missing-image">Missing asset</div>
             )}
-            {interactive && onGrip && (
-              <span
-                className="photo-grip"
-                aria-hidden
-                title={`Drag to move. On another photo they swap (${mac ? "⌥" : "Alt"} and an arrow key); hold ${mac ? "⌥" : "Alt"} to put it over that photo instead`}
-                onPointerDown={(e) => {
-                  // The photo itself moves its crop.
-                  e.stopPropagation();
-                  onGrip(e, f);
-                }}
-                // Otherwise WebKit selects text along the way and ends the drag.
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  // That also keeps the focus, and a field would keep the keys.
-                  (document.activeElement as HTMLElement | null)?.blur();
-                }}
-                onClick={() => onSelect?.(f.id)}
-              >
-                <Move size={12} />
-              </span>
-            )}
-            {interactive &&
-              onArrange &&
-              frameEdges.map(([name, x, y]) => (
-                <span
-                  key={name}
-                  className={`frame-edge ${name}`}
-                  aria-hidden
-                  onPointerDown={(e) => startResize(e, f, { x, y })}
-                />
-              ))}
           </div>
         );
       })}
+      {held && (
+        // Above all photos, so that one that lies behind others can be held.
+        <div
+          className="transform-box"
+          data-id={held.id}
+          style={{
+            left: `${heldAt!.x * 100}%`,
+            top: `${heldAt!.y * 100}%`,
+            width: `${heldAt!.width * 100}%`,
+            height: `${heldAt!.height * 100}%`,
+          }}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            // A field would keep the keys.
+            (document.activeElement as HTMLElement | null)?.blur();
+          }}
+          onPointerDown={(e) => pointerDown(e, held)}
+          onPointerMove={pointerMove}
+          onPointerUp={pointerUp}
+          onPointerCancel={() => {
+            drag.current = null;
+            setDraft(null);
+          }}
+        >
+          {frameEdges.map(([name, x, y]) => (
+            <span
+              key={name}
+              className={`frame-edge ${name}`}
+              aria-hidden
+              onPointerDown={(e) => startArrange(e, held, { x, y })}
+            />
+          ))}
+        </div>
+      )}
       {!spread.frames.length && interactive && (
         <div className="canvas-empty">
           <Images size={30} />
@@ -706,6 +780,8 @@ export default function App() {
     [photos, setPhotos] = useState<LinkedPhotos>({}),
     [activeId, setActiveId] = useState(""),
     [selectedFrame, setSelectedFrame] = useState(""),
+    /** The photo that is moved and resized freely; only while it is selected. */
+    [transformed, setTransformed] = useState(""),
     [selectedAssets, setSelectedAssets] = useState<string[]>([]),
     /** Several spreads, always with the open one, or none. */
     [selectedSpreads, setSelectedSpreads] = useState<string[]>([]);
@@ -795,6 +871,8 @@ export default function App() {
   >("all");
   const [pageContext, setPageContext] = useState<{
     id: string;
+    /** The photo below the pointer. */
+    frameId?: string;
     x: number;
     y: number;
   } | null>(null);
@@ -851,6 +929,8 @@ export default function App() {
     chosenSpreads.length > 1 ? chosenSpreads : active ? [active] : []
   ).filter((s) => !s.locked);
   const sortable = unlocked.filter((s) => s.frames.length);
+  const transforming = !!transformed && transformed === selectedFrame;
+  useEffect(() => setTransformed(""), [selectedFrame, activeId, preview]);
   const frame = active?.frames.find((f) => f.id === selectedFrame),
     asset = project.assets.find((a) => a.id === frame?.assetId);
   // A linked photo is shown only while it is the exact photo that was linked.
@@ -1069,12 +1149,17 @@ export default function App() {
     const next = asset
       ? placeFrame(from, rect, asset, project).frame
       : { ...from, x, y, width, height };
-    const others = active.frames.filter((f) => f !== from);
     // Later frames lie on top, on the screen and in the export.
-    const frames = others.some((f) => overlaps(f, next))
-      ? [...others, next]
+    const frames = comesForward(active.frames, from, next)
+      ? [...active.frames.filter((f) => f !== from), next]
       : active.frames.map((f) => (f === from ? next : f));
-    changeSpread({ ...active, frames });
+    changeSpread({ ...active, custom: true, frames });
+  }
+  /** One step forward or backward among the photos it overlaps. */
+  function stackFrame(id: string, way: 1 | -1) {
+    const frames = active && restack(active.frames, id, way);
+    if (frames && !active.locked && !preview)
+      changeSpread({ ...active, custom: true, frames });
   }
   function navigate(id: string) {
     setActiveId(id);
@@ -1472,7 +1557,8 @@ export default function App() {
         if (preview) {
           setSelectedFrame("");
           setPreview(false);
-        } else deselect();
+        } else if (transforming) setTransformed("");
+        else deselect();
       }
     };
     window.addEventListener("keydown", key);
@@ -1485,7 +1571,7 @@ export default function App() {
       target instanceof Element &&
       !!target.closest(".app") &&
       !target.closest(
-        'button,a,input,textarea,select,label,summary,[role="button"],[role="menu"],[role="dialog"],.app-header,.layout-bar,.stage-tools,.inspector,.toast,.context-backdrop,.modal-backdrop',
+        'button,a,input,textarea,select,label,summary,[role="button"],[role="menu"],[role="dialog"],.app-header,.layout-bar,.stage-tools,.transform-box,.inspector,.toast,.context-backdrop,.modal-backdrop',
       );
     let start: { x: number; y: number } | null = null;
     const down = (e: globalThis.PointerEvent) => {
@@ -1989,7 +2075,7 @@ export default function App() {
     if (!active || active.locked || preview) return;
     const removed = removePhoto(active, project, id, arrangement);
     if (!removed) return;
-    layoutBases.current.set(removed.spread, removed.base);
+    if (removed.base) layoutBases.current.set(removed.spread, removed.base);
     changeSpread(removed.spread);
     setSelectedFrame("");
   }
@@ -2093,76 +2179,23 @@ export default function App() {
       } One undo brings it back.`,
     );
   }
-  /** The photo that is held by its grip, and where it was taken. */
-  const gripped = useRef<{
-    frame: Frame;
-    paper: DOMRect;
-    x: number;
-    y: number;
-  } | null>(null);
-  const draftRef = useRef<((draft: Draft | null) => void) | null>(null);
-  const shownDraft = useRef("null");
-  /** Also asked for while the pointer rests, so only what is new is drawn. */
-  function showDraft(draft: Draft | null) {
-    const now = JSON.stringify(draft);
-    if (now === shownDraft.current) return;
-    shownDraft.current = now;
-    draftRef.current?.(draft);
-  }
   const placedDrag = usePhotoDrag(
     (id, place, misfit) => {
       if (misfit)
         notify(
           "These photos do not suit each other’s frames, so nothing changed. Hold Control while you drop to swap them anyway.",
         );
-      else if (place?.rect) arrangeFrame(id, place.rect);
       else if (place?.frameId) swapWith(id, place.frameId);
       else if (place?.spreadId) moveToSpread(id, place.spreadId);
       else
         notify(
           workspace === "focus"
-            ? "Drop a photo on another photo in this spread to swap them."
-            : "Drop a photo on another photo to swap them, or on another spread to move it.",
+            ? "Drop a photo on another photo to swap them. Double-click it to move it freely."
+            : "Drop a photo on another photo to swap them, or on another spread. Double-click it to move it freely.",
         );
     },
-    (x, y, id, free) => {
-      const target = placeAt(x, y, id);
-      const held = gripped.current;
-      const { frameId: over, spreadId: panel } = target?.place ?? {};
-      if (target && held?.frame.id === id && !panel && active) {
-        const { frame, paper } = held;
-        const at = {
-          x: (x - paper.left) / paper.width,
-          y: (y - paper.top) / paper.height,
-        };
-        // In its own old place a photo is only shifted a little.
-        const inside =
-          at.x >= frame.x &&
-          at.x <= frame.x + frame.width &&
-          at.y >= frame.y &&
-          at.y <= frame.y + frame.height;
-        if (!over || inside || free) {
-          const next = moveRect(
-            frame,
-            {
-              x: (x - held.x) / paper.width,
-              y: (y - held.y) / paper.height,
-            },
-            // Its own old place pulls as well.
-            active.frames,
-            active.side,
-            project,
-            { x: pull / paper.width, y: pull / paper.height },
-          );
-          showDraft({ id, ...next });
-          return {
-            element: target.element.closest(".album-canvas")!,
-            place: { rect: next.rect },
-            mark: "placing",
-          };
-        }
-      }
-      showDraft(null);
+    (x, y, id) => {
+      const target = placeAt(x, y);
       if (!target) return;
       const { frameId, spreadId } = target.place;
       if (!frameId && !spreadId) return;
@@ -2185,7 +2218,6 @@ export default function App() {
         );
       return { ...target, refused, misfit };
     },
-    () => showDraft(null),
   );
   /** A spread that is dragged takes the other chosen ones along. */
   const spreadsWith = (id: string) => {
@@ -2256,7 +2288,15 @@ export default function App() {
         })),
       ],
     };
-    changeSpread(relayout(next, project, spread.layout));
+    if (spread.custom) {
+      // Arranged by hand: the others stay, and new ones go where there is room.
+      const frames = [...spread.frames];
+      next.frames.slice(frames.length).forEach((f, i) => {
+        const rect = freePlace({ ...spread, frames }, add[i], project);
+        frames.push({ ...f, ...rect, crop: fitCrop(add[i], rect, project) });
+      });
+      changeSpread({ ...spread, frames });
+    } else changeSpread(relayout(next, project, spread.layout));
     if (spread.id !== active?.id) navigate(spread.id);
     // The ones that did not fit stay selected for another spread.
     setSelectedAssets(ids.slice(room));
@@ -2802,11 +2842,13 @@ export default function App() {
     const next = project.spreads[index + delta];
     if (next) navigate(next.id);
   }
-  function showPageContext(id: string, x: number, y: number) {
+  function showPageContext(id: string, x: number, y: number, frameId?: string) {
     const i = project.spreads.findIndex((s) => s.id === id);
-    if (i !== 0 && i !== project.spreads.length - 1) return;
+    if (!frameId && i !== 0 && i !== project.spreads.length - 1) return;
+    if (frameId) setSelectedFrame(frameId);
     setPageContext({
       id,
+      frameId,
       x: Math.min(x, window.innerWidth - 235),
       y: Math.min(y, window.innerHeight - 170),
     });
@@ -3526,7 +3568,14 @@ export default function App() {
                     onContextMenu={(e) => {
                       if (active) {
                         e.preventDefault();
-                        showPageContext(active.id, e.clientX, e.clientY);
+                        showPageContext(
+                          active.id,
+                          e.clientX,
+                          e.clientY,
+                          (e.target as Element).closest<HTMLElement>(
+                            ".interactive [data-id]",
+                          )?.dataset.id,
+                        );
                       }
                     }}
                   >
@@ -3546,16 +3595,12 @@ export default function App() {
                         }}
                         onCrop={updateCrop}
                         onArrange={arrangeFrame}
-                        draftRef={draftRef}
-                        onGrip={(e, f) => {
-                          gripped.current = {
-                            frame: f,
-                            paper: e.currentTarget
-                              .closest(".album-canvas")!
-                              .getBoundingClientRect(),
-                            x: e.clientX,
-                            y: e.clientY,
-                          };
+                        transforming={transforming}
+                        onTransform={(id) => {
+                          if (id) setSelectedFrame(id);
+                          setTransformed(id);
+                        }}
+                        onTake={(e, f) => {
                           const asset = project.assets.find(
                             (a) => a.id === f.assetId,
                           );
@@ -3670,7 +3715,10 @@ export default function App() {
                 hidden={
                   workspace === "focus" ||
                   preview ||
-                  (workspace === "essentials" && !frame && !inspectorOpen) ||
+                  // It would lie over the photo that is being moved.
+                  (workspace === "essentials" &&
+                    (!frame || transforming) &&
+                    !inspectorOpen) ||
                   (workspace === "studio" && !studioInspectorOpen)
                 }
               >
@@ -3752,7 +3800,9 @@ export default function App() {
                         }
                       />
                       <p className="helper">
-                        Drag the photo on the canvas to reposition.
+                        Double-click the photo to move and resize it. Hold{" "}
+                        {mac ? "⌥" : "Alt"} and drag to move it inside its
+                        frame.
                       </p>
                       <button
                         className="button full"
@@ -3940,7 +3990,12 @@ export default function App() {
                               fold: "avoid" as const,
                             };
                             next.spreads = next.spreads.map((s) =>
-                              s.locked ? s : relayout(s, next, s.layout),
+                              s.locked ||
+                              // By hand, and not across the fold.
+                              (s.custom &&
+                                allowsRects(s.frames, s.side, "avoid"))
+                                ? s
+                                : relayout(s, next, s.layout),
                             );
                             change(next);
                           }}
@@ -4514,21 +4569,47 @@ export default function App() {
         >
           <div
             role="menu"
-            aria-label="Page type"
+            aria-label={pageContext.frameId ? "Photo" : "Page type"}
             className="page-context"
             style={{ left: pageContext.x, top: pageContext.y }}
           >
-            <button
-              autoFocus
-              role="menuitem"
-              disabled={
-                preview ||
-                project.spreads.find((s) => s.id === pageContext.id)?.locked
-              }
-              onClick={() => choosePageSide("spread")}
-            >
-              Full spread
-            </button>
+            {pageContext.frameId &&
+              (
+                [
+                  ["Bring Forward", 1],
+                  ["Send Backward", -1],
+                ] as const
+              ).map(([label, way]) => (
+                <button
+                  key={label}
+                  role="menuitem"
+                  autoFocus={way === 1}
+                  disabled={
+                    !active ||
+                    !restack(active.frames, pageContext.frameId!, way)
+                  }
+                  onClick={() => {
+                    stackFrame(pageContext.frameId!, way);
+                    setPageContext(null);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            {(project.spreads[0]?.id === pageContext.id ||
+              project.spreads.at(-1)?.id === pageContext.id) && (
+              <button
+                autoFocus={!pageContext.frameId}
+                role="menuitem"
+                disabled={
+                  preview ||
+                  project.spreads.find((s) => s.id === pageContext.id)?.locked
+                }
+                onClick={() => choosePageSide("spread")}
+              >
+                Full spread
+              </button>
+            )}
             {project.spreads[0]?.id === pageContext.id && (
               <button
                 role="menuitem"

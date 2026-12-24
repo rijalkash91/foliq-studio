@@ -49,11 +49,12 @@ function fill(spread: Spread, assets: Asset[], project: Project): Spread {
 
 /**
  * The spread the album stopped at, when it has room left. Not when one of the
- * photos is on it already: it would then be there twice.
+ * photos is on it already: it would then be there twice. Nor when it was
+ * arranged by hand.
  */
 function unfinished(spreads: Spread[], assets: Asset[]) {
   const last = spreads.findLast((s) => s.frames.length);
-  if (!last || last.locked || last.side !== "spread") return;
+  if (!last || last.locked || last.custom || last.side !== "spread") return;
   if (last.frames.length >= perSpread) return;
   const placed = new Set(last.frames.map((f) => f.assetId));
   if (assets.some((a) => placed.has(a.id))) return;
@@ -144,7 +145,7 @@ export type PageChange = {
  * other photos on. From an opening page they go to the next spreads, which are
  * filled again in album order, three to a spread. A closing page keeps the last
  * photo; the others go to the spread in front of it if that has room, or to new
- * ones. Spreads that keep the same photos, locked spreads and other single pages
+ * ones. Spreads that keep the same photos, locked or arranged by hand and other single pages
  * are not touched. Null when the album would be too long.
  */
 export function planPageChange(
@@ -155,7 +156,7 @@ export function planPageChange(
 ): PageChange | null {
   const index = project.spreads.findIndex((s) => s.id === id);
   const opening = side === "opening";
-  const open = (s: Spread) => !s.locked && s.side === "spread";
+  const open = (s: Spread) => !s.locked && !s.custom && s.side === "spread";
   const slots = opening
     ? project.spreads.slice(index + 1).filter(open)
     : project.spreads

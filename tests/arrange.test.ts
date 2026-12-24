@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { moveRect, overlaps, resizeRect } from "../src/arrange.ts";
+import {
+  comesForward,
+  freePlace,
+  moveRect,
+  overlaps,
+  resizeRect,
+  restack,
+} from "../src/arrange.ts";
 
 const paper = {
   fold: "avoid" as const,
@@ -116,4 +123,52 @@ test("a corner can keep the shape", () => {
 test("frames that only touch do not overlap", () => {
   assert.equal(overlaps(rect, { ...rect, x: 0.3 }), false);
   assert.equal(overlaps(rect, { ...rect, x: 0.29 }), true);
+});
+
+const frame = (id: string, x: number, y = 0) => ({
+  id,
+  assetId: id,
+  x,
+  y,
+  width: 0.2,
+  height: 0.4,
+  crop: { x: 0, y: 0, width: 1, height: 1 },
+});
+
+test("one step forward or backward passes the next photo that is overlapped", () => {
+  const frames = [
+    frame("a", 0),
+    frame("far", 0.7),
+    frame("b", 0.1),
+    frame("c", 0.15),
+  ];
+  const ids = (id: string, way: 1 | -1) =>
+    restack(frames, id, way)
+      ?.map((f) => f.id)
+      .join();
+  assert.equal(ids("a", 1), "far,b,a,c");
+  assert.equal(ids("c", -1), "a,far,c,b");
+  assert.equal(ids("b", -1), "b,a,far,c");
+  assert.equal(ids("a", -1), undefined);
+  assert.equal(ids("far", 1), undefined);
+  assert.equal(ids("gone", 1), undefined);
+});
+
+test("a photo comes to the front only over one it did not cover before", () => {
+  const frames = [frame("a", 0), frame("b", 0.1), frame("c", 0.6)];
+  assert.equal(
+    comesForward(frames, frames[0], { ...frames[0], x: 0.05 }),
+    false,
+  );
+  assert.equal(comesForward(frames, frames[0], { ...frames[0], x: 0.5 }), true);
+});
+
+test("a free place has the photo's shape and avoids the others", () => {
+  const photo = { width: 3000, height: 2000 };
+  const others = [{ ...frame("a", 0), width: 0.5, height: 1 }];
+  const at = freePlace({ side: "spread", frames: others }, photo, paper);
+  assert.ok(at.x >= 0.5 && at.x + at.width <= 1 && at.y + at.height <= 1);
+  assert.ok(Math.abs((at.width * 24) / (at.height * 12) - 1.5) < 1e-9);
+  const closing = freePlace({ side: "closing", frames: others }, photo, paper);
+  assert.ok(closing.x + closing.width <= 0.5);
 });

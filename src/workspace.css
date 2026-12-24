@@ -160,7 +160,7 @@ select:focus-visible {
   border-radius: 5px;
 }
 .project-menu button:hover,
-.page-context button:hover {
+.page-context button:hover:not(:disabled) {
   background: var(--tint);
 }
 .app-header .save-status {
@@ -772,6 +772,16 @@ select:focus-visible {
   border: 1px solid var(--control-border);
   border-radius: 9px;
   box-shadow: 0 8px 30px #152e2533;
+  /* It may lie over the photo, so a double click has to get through first. */
+  animation: inspector-wait 0.4s;
+  /* Also with reduced motion: nothing moves. */
+  animation-duration: 0.4s !important;
+}
+@keyframes inspector-wait {
+  from,
+  99% {
+    visibility: hidden;
+  }
 }
 .app .inspector[hidden] {
   display: none;
@@ -1106,43 +1116,6 @@ select:focus-visible {
 .dragging-photo .toast {
   opacity: 0.12;
   pointer-events: none;
-}
-/* Small and glassy. It is there only while the pointer is over the photo. */
-.photo-grip {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  color: #fff;
-  background: #1c1c1e80;
-  border-radius: 50%;
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  cursor: move;
-  user-select: none;
-  -webkit-user-select: none;
-  opacity: 0;
-  transition: opacity 0.15s;
-  touch-action: none;
-}
-/* Easier to hit than it looks. */
-.photo-grip::before {
-  position: absolute;
-  inset: -6px;
-  content: "";
-}
-.photo-frame:hover .photo-grip,
-.photo-frame:focus-visible .photo-grip {
-  opacity: 1;
-}
-.photo-grip:hover {
-  background: #1c1c1ecc;
-}
-.dragging-photo .photo-frame .photo-grip {
-  opacity: 0;
 }
 .drag-ghost {
   position: fixed;
@@ -1579,6 +1552,9 @@ select:focus-visible {
 .page-context {
   position: absolute;
   width: 225px;
+}
+.page-context button:disabled {
+  opacity: 0.45;
 }
 .app .toast {
   font-size: 12px;
@@ -2535,8 +2511,8 @@ select:focus-visible {
   padding-inline: 38px;
 }
 /*
- * Sides and corners of a frame. What can be dragged is wider than what shows:
- * a dot in each corner of the selected photo, a short bar on a side below the
+ * Sides and corners of a photo in free transform. What can be dragged is wider
+ * than what shows: a dot in each corner, a short bar on a side below the
  * pointer.
  */
 .frame-edge {
@@ -2621,19 +2597,22 @@ select:focus-visible {
   width: 3px;
   height: 24px;
 }
-.photo-frame.selected .frame-edge:is(.nw, .ne, .sw, .se)::after,
+.frame-edge:is(.nw, .ne, .sw, .se)::after,
 .frame-edge:hover::after {
   opacity: 1;
 }
-.dragging-photo .frame-edge {
-  display: none;
+.transform-box {
+  position: absolute;
+  z-index: 7;
+  outline: 1px solid #79ab3e;
+  cursor: move;
+  touch-action: none;
+}
+.dragging-photo .transform-box {
+  pointer-events: none;
 }
 .photo-frame.arranging {
-  z-index: 5;
   outline: 1px solid #9bd13a;
-}
-.dragging-photo:has(.placing) .drag-ghost {
-  display: none;
 }
 .snap-line {
   position: absolute;

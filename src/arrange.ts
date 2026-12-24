@@ -1,5 +1,5 @@
 import { clamp } from "./model.ts";
-import type { Project, Rect, Spread } from "./model.ts";
+import type { Asset, Frame, Project, Rect, Spread } from "./model.ts";
 
 /** Which sides of a frame are dragged: -1 left or top, 1 right or bottom. */
 export type Edges = { x: -1 | 0 | 1; y: -1 | 0 | 1 };
@@ -160,3 +160,66 @@ export const overlaps = (a: Rect, b: Rect) =>
   b.x < a.x + a.width - near &&
   a.y < b.y + b.height - near &&
   b.y < a.y + a.height - near;
+
+/**
+ * Whether a photo that is dragged there comes to the front: when it goes over
+ * one that it did not cover before. Otherwise the order stays as it was chosen.
+ */
+export const comesForward = (frames: Frame[], from: Frame, to: Rect) =>
+  frames.some((f) => f.id !== from.id && overlaps(f, to) && !overlaps(f, from));
+
+/**
+ * One step forward or backward: past the next photo that it overlaps. Later
+ * frames lie on top, on the screen and in the export. Nothing when there is none.
+ */
+export function restack(
+  frames: Frame[],
+  id: string,
+  way: 1 | -1,
+): Frame[] | undefined {
+  const at = frames.findIndex((f) => f.id === id);
+  if (at < 0) return;
+  let to = at + way;
+  while (frames[to] && !overlaps(frames[to], frames[at])) to += way;
+  if (!frames[to]) return;
+  const next = [...frames];
+  next.splice(to, 0, ...next.splice(at, 1));
+  return next;
+}
+
+/** A place with the photo's own shape where it covers the others least. */
+export function freePlace(
+  spread: Pick<Spread, "side" | "frames">,
+  asset: Pick<Asset, "width" | "height">,
+  paper: Pick<Project, "pageWidth" | "pageHeight">,
+): Rect {
+  const scale = Math.min(
+    (0.45 * paper.pageWidth) / asset.width,
+    (0.45 * paper.pageHeight) / asset.height,
+  );
+  const width = (asset.width * scale) / (paper.pageWidth * 2),
+    height = (asset.height * scale) / paper.pageHeight;
+  const pages = { spread: [0, 0.5], opening: [0.5], closing: [0] }[spread.side];
+  const steps = 12,
+    margin = 0.02;
+  let best: { rect: Rect; covered: number } | undefined;
+  for (const page of pages)
+    for (let row = 0; row <= steps; row++)
+      for (let column = 0; column <= steps; column++) {
+        const rect = {
+          x: page + margin + (column / steps) * (0.5 - 2 * margin - width),
+          y: margin + (row / steps) * (1 - 2 * margin - height),
+          width,
+          height,
+        };
+        const covered = spread.frames.reduce((sum, f) => {
+          const w =
+              Math.min(f.x + f.width, rect.x + width) - Math.max(f.x, rect.x),
+            h =
+              Math.min(f.y + f.height, rect.y + height) - Math.max(f.y, rect.y);
+          return sum + Math.max(0, w) * Math.max(0, h);
+        }, 0);
+        if (!best || covered < best.covered - near) best = { rect, covered };
+      }
+  return best!.rect;
+}

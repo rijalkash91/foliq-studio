@@ -163,3 +163,27 @@ test("the photos that stay fill the spread after one is removed", () => {
     undefined,
   );
 });
+
+test("spreads that were arranged by hand keep their places", () => {
+  const p = album(3, 2);
+  const by = (s: Spread): Spread => ({
+    ...s,
+    custom: true,
+    frames: s.frames.map((f, i) => (i ? f : { ...f, x: 0.01, width: 0.2 })),
+  });
+  p.spreads = p.spreads.map(by);
+  assert.ok(validateProject(structuredClone(p)));
+  const [source, target] = p.spreads;
+  const moved = source.frames[1];
+  const { spreads, bases } = movePhoto(p, moved.id, target.id, "fit")!;
+  assert.deepEqual(spreads[0].frames, [source.frames[0], source.frames[2]]);
+  assert.deepEqual(spreads[1].frames.slice(0, 2), target.frames);
+  assert.equal(spreads[1].frames[2].id, moved.id);
+  assert.equal(bases.size, 0);
+  assert.deepEqual(
+    removePhoto(target, p, target.frames[0].id, "fit")!.spread.frames,
+    [target.frames[1]],
+  );
+  // Choosing a layout ends it.
+  assert.equal(rankLayouts(target, p, "fit")[0].spread.custom, undefined);
+});

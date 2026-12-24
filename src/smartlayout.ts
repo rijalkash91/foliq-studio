@@ -1,5 +1,5 @@
 import { layoutPresets } from "./layouts.ts";
-import { fitCrop, layoutRects, placeFrame } from "./model.ts";
+import { fitCrop, laidOut, layoutRects, placeFrame } from "./model.ts";
 import type { Asset, Project, Rect, Spread } from "./model.ts";
 import { firstRatioLayout, photoOrders, ratioLayouts } from "./ratiolayout.ts";
 import { readingOrder } from "./sort.ts";
@@ -161,7 +161,7 @@ export function arrange(
     frames[places[slot]] = placed.frame;
   });
   return {
-    spread: { ...spread, layout, frames },
+    spread: { ...laidOut(spread), layout, frames },
     cost,
     cropLoss,
     mismatched,

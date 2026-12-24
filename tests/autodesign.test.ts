@@ -350,3 +350,14 @@ test("photos that move on keep their zoom, and a full album is refused", () => {
     null,
   );
 });
+
+test("a last spread that was arranged by hand is not continued", () => {
+  const p = album("f1");
+  p.spreads[1].custom = true;
+  const free = p.assets.filter(
+    (a) => !p.spreads.some((s) => s.frames.some((f) => f.assetId === a.id)),
+  );
+  const plan = planAutoDesign(p, free.slice(0, 1), "fit")!;
+  assert.equal(plan.continued, undefined);
+  assert.equal(plan.spreads[1], p.spreads[1]);
+});
