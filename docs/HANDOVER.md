@@ -6,7 +6,7 @@ Updated: 24 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, except that Auto design does not use it yet. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, and Auto design uses it. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -67,7 +67,8 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - Places across a protected fold, on an inactive page or outside the spread are refused. All existing layouts stay in the list. The safe zone stays a Preflight warning, since edge-to-edge layouts cross it on purpose.
 - The matching is exact, checked against every permutation for 2 to 6 photos. Ranking 8 photos took about 3 ms (P95) in Node on this Mac; not measured in the app.
 - Photo sizes are already corrected for EXIF rotation at import. Pins come with DEV-007.
-- Auto design and adding or removing a photo still use the chosen layout number without matching.
+- Auto design gives each spread it fills the first of these layouts and follows the same choice of Best fit or Keep order. Photos may change places within a spread, never between spreads. Its `bases` go into `layoutBases`, so the design is number 1 and Keep order brings the album order back.
+- Adding or removing a photo by hand still uses the layout number of the spread without matching.
 
 ## DEV-005 Sort photos within a spread
 
@@ -90,7 +91,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - Continuing keeps the photos already there with their zoom and focus, but lays the spread out again. It is skipped when a chosen photo is on that spread already, and for a locked spread or a single page.
 - Other spreads with photos and locked spreads are not touched. Locking a spread keeps it blank or unfinished; there is no separate marker.
 - New spreads go in front of a closing page at the end. The photos follow the final album order, so a filled closing page gets the last ones.
-- A filled spread keeps its title, background and layout number. New spreads use the first layout, as before.
+- A filled spread keeps its title and background. Every designed spread gets the layout that suits its photos best; see DEV-006.
 - An album over 1,000 spreads could not be opened again, so a design that would exceed it is refused without a change.
 - Not changed: **Add spread** still appends after the closing page.
 - A closing page that is not last, for example in albums where the earlier Auto design appended after it, stays where it is and new spreads go to the end.

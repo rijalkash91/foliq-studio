@@ -1,5 +1,8 @@
 import { makeSpread, relayout, uid } from "./model.ts";
 import type { Asset, Project, Spread } from "./model.ts";
+import { rankLayouts } from "./smartlayout.ts";
+import type { Arrangement } from "./smartlayout.ts";
+import { readingOrder } from "./sort.ts";
 
 /** The most spreads a project file may contain; see `validateProject`. */
 export const maxSpreads = 1000;
@@ -13,16 +16,24 @@ export type AutoDesign = {
   continued?: string;
   filled: string[];
   added: string[];
+  /**
+   * Each designed spread with its photos still in album order. Going through
+   * the layouts afterwards starts from these, so the design is the first one.
+   */
+  bases: Map<Spread, Spread>;
 };
 
-/** Adds the photos after the ones already there, which keep zoom and focus. */
+/**
+ * Adds the photos after the ones already there, which keep zoom and focus. All
+ * are in reading order, in the first layout.
+ */
 function fill(spread: Spread, assets: Asset[], project: Project): Spread {
   const whole = { x: 0, y: 0, width: 1, height: 1 };
   return relayout(
     {
       ...spread,
       frames: [
-        ...spread.frames,
+        ...readingOrder(spread.frames).map((i) => spread.frames[i]),
         ...assets.map((asset) => ({
           ...whole,
           id: uid(),
@@ -32,7 +43,7 @@ function fill(spread: Spread, assets: Asset[], project: Project): Spread {
       ],
     },
     project,
-    spread.layout,
+    0,
   );
 }
 
@@ -53,12 +64,14 @@ function unfinished(spreads: Spread[], assets: Asset[]) {
  * Places every photo once: first on the last spread if it is not full and on the
  * empty spreads, then on new spreads in front of the closing page. All other
  * spreads are kept as they are. Locking a spread keeps it blank or unfinished.
- * The photos follow the album order of the spreads they land on. Null when the
- * album would be too long.
+ * The photos follow the album order of the spreads they land on. Each of these
+ * gets the layout that suits its photos best; with "fit" they may change places
+ * within their spread. Null when the album would be too long.
  */
 export function planAutoDesign(
   project: Project,
   assets: Asset[],
+  mode: Arrangement,
 ): AutoDesign | null {
   let end = project.spreads.length;
   while (end > 0 && project.spreads[end - 1].side === "closing") end--;
@@ -93,6 +106,7 @@ export function planAutoDesign(
     return null;
 
   let next = 0;
+  const bases = new Map<Spread, Spread>();
   return {
     spreads: [
       ...project.spreads.slice(0, end),
@@ -103,10 +117,14 @@ export function planAutoDesign(
       if (!count) return spread;
       const photos = assets.slice(next, next + count);
       next += count;
-      return fill(spread, photos, project);
+      const base = fill(spread, photos, project);
+      const best = rankLayouts(base, project, mode)[0]?.spread ?? base;
+      bases.set(best, base);
+      return best;
     }),
     ...(continued && counts.has(continued) ? { continued } : {}),
     filled,
     added: fresh.map((spread) => spread.id),
+    bases,
   };
 }

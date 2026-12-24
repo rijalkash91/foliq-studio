@@ -1785,14 +1785,15 @@ export default function App() {
       );
       return;
     }
-    const plan = planAutoDesign(project, available);
+    const plan = planAutoDesign(project, available, arrangement);
     if (!plan) {
       notify(
         `An album holds up to ${maxSpreads} spreads. Select fewer photos. Nothing was changed.`,
       );
       return;
     }
-    const { spreads, continued, filled, added } = plan;
+    const { spreads, continued, filled, added, bases } = plan;
+    for (const [spread, base] of bases) layoutBases.current.set(spread, base);
     const changed = [continued, ...filled, ...added];
     change({ ...project, spreads });
     navigate(spreads.find((s) => changed.includes(s.id))!.id);

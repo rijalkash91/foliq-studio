@@ -12,6 +12,9 @@ import {
   zoomCrop,
 } from "../src/model.ts";
 import type { Asset, Project, Spread } from "../src/model.ts";
+import { rankLayouts } from "../src/smartlayout.ts";
+import type { Arrangement } from "../src/smartlayout.ts";
+import { readingOrder } from "../src/sort.ts";
 
 const photo = (i: number): Asset => ({
   id: `p${i}`,
@@ -45,17 +48,31 @@ function album(spec: string, photos = 20): Project {
   });
   return p;
 }
-const design = (p: Project, count: number) => {
+const inOrder = (s: Spread) => readingOrder(s.frames).map((i) => s.frames[i]);
+const design = (p: Project, count: number, mode: Arrangement = "order") => {
   const before = structuredClone(p);
-  const plan = planAutoDesign(p, p.assets.slice(0, count))!;
+  const plan = planAutoDesign(p, p.assets.slice(0, count), mode)!;
   assert.deepEqual(p, before, "the input is not changed");
   validateProject({ ...p, spreads: plan.spreads });
-  // Each photo is placed exactly once, in album order.
+  // Each photo is placed exactly once, in album order. With "fit" they may
+  // change places, but never to another spread.
   const changed = plan.spreads.filter((s) => ![...p.spreads].includes(s));
   assert.deepEqual(
     changed.flatMap((s) => {
       const before = p.spreads.find((old) => old.id === s.id)?.frames ?? [];
-      return s.frames.slice(before.length).map((f) => f.assetId);
+      const base = plan.bases.get(s)!;
+      assert.deepEqual(
+        s.frames.map((f) => f.id).sort(),
+        base.frames.map((f) => f.id).sort(),
+      );
+      if (mode === "order")
+        assert.deepEqual(
+          inOrder(s).map((f) => f.id),
+          inOrder(base).map((f) => f.id),
+        );
+      return inOrder(base)
+        .slice(before.length)
+        .map((f) => f.assetId);
     }),
     p.assets.slice(0, count).map((a) => a.id),
   );
@@ -67,13 +84,18 @@ const design = (p: Project, count: number) => {
   );
   kept.forEach((s, i) => {
     if (plan.continued === s.id) {
-      assert.deepEqual({ ...s, frames: [] }, { ...p.spreads[i], frames: [] });
-      p.spreads[i].frames.forEach((f, n) => {
-        assert.equal(s.frames[n].id, f.id);
-        assert.equal(s.frames[n].assetId, f.assetId);
-      });
+      const { layout } = s;
+      assert.deepEqual(
+        { ...s, frames: [] },
+        { ...p.spreads[i], layout, frames: [] },
+      );
+      for (const f of p.spreads[i].frames)
+        assert.equal(
+          s.frames.find((other) => other.id === f.id)?.assetId,
+          f.assetId,
+        );
     } else if (plan.filled.includes(s.id))
-      assert.deepEqual({ ...s, frames: [] }, p.spreads[i]);
+      assert.deepEqual({ ...s, layout: 0, frames: [] }, p.spreads[i]);
     else assert.equal(s, p.spreads[i]);
   });
   for (const s of changed)
@@ -142,7 +164,7 @@ test("the last spread is continued before a new one is started", () => {
 
 test("a photo is not put twice on the last spread", () => {
   const p = album("f1");
-  const plan = planAutoDesign(p, p.assets.slice(16, 18))!;
+  const plan = planAutoDesign(p, p.assets.slice(16, 18), "fit")!;
   assert.equal(plan.continued, undefined);
   assert.deepEqual(
     plan.spreads.map((s) => s.frames.length),
@@ -156,22 +178,27 @@ test("continuing keeps the zoom and focus of the photo already there", () => {
   frame.crop = zoomCrop(p.assets[16], frame, p, 2);
   const zoom = (f: typeof frame) =>
     fitCrop(p.assets[16], f, p).width / f.crop.width;
-  const after = design(p, 2).plan.spreads[0].frames[0];
-  assert.ok(Math.abs(zoom(after) - 2) < 1e-9);
+  for (const mode of ["order", "fit"] as const) {
+    const after = design(p, 2, mode).plan.spreads[0].frames.find(
+      (f) => f.id === frame.id,
+    )!;
+    assert.ok(Math.abs(zoom(after) - 2) < 1e-9);
+  }
 });
 
 test("no photos change nothing", () => {
   const p = album("ec");
-  assert.deepEqual(planAutoDesign(p, []), {
+  assert.deepEqual(planAutoDesign(p, [], "fit"), {
     spreads: p.spreads,
     filled: [],
     added: [],
+    bases: new Map(),
   });
 });
 
 test("a photo that is already placed keeps its other place", () => {
   const p = album("fe");
-  const plan = planAutoDesign(p, [p.assets[16]])!;
+  const plan = planAutoDesign(p, [p.assets[16]], "fit")!;
   assert.equal(plan.spreads[0], p.spreads[0]);
   assert.equal(plan.spreads[1].frames[0].assetId, "p16");
 });
@@ -190,6 +217,36 @@ test("one undo and redo cover the whole design", () => {
 
 test("an album that would be too long to open again is refused", () => {
   const p = album("e".padEnd(maxSpreads, "f"));
-  assert.ok(planAutoDesign(p, p.assets.slice(0, 3)));
-  assert.equal(planAutoDesign(p, p.assets.slice(0, 4)), null);
+  assert.ok(planAutoDesign(p, p.assets.slice(0, 3), "fit"));
+  assert.equal(planAutoDesign(p, p.assets.slice(0, 4), "fit"), null);
+});
+
+test("every designed spread gets the layout that suits its photos best", () => {
+  let exchanged = 0;
+  for (const mode of ["fit", "order"] as const) {
+    const p = album("o1fec");
+    p.spreads[0].locked = true;
+    const { plan } = design(p, 14, mode);
+    assert.ok(plan.bases.size > 4);
+    for (const [s, base] of plan.bases) {
+      const best = rankLayouts(base, p, mode)[0];
+      assert.deepEqual(s, best.spread);
+      exchanged += Number(best.reordered);
+      const plain = rankLayouts(base, p, "order").find(
+        (option) => option.spread.layout === 0,
+      );
+      assert.ok(best.cost <= (plain?.cost ?? Infinity));
+    }
+  }
+  assert.ok(exchanged > 0);
+});
+
+test("a design for a large album is quick", () => {
+  const p = blankProject();
+  p.assets = Array.from({ length: 1000 }, (_, i) => photo(i));
+  const start = performance.now();
+  assert.ok(planAutoDesign(p, p.assets, "fit"));
+  const time = performance.now() - start;
+  console.log(`1000 photos: ${Math.round(time)} ms`);
+  assert.ok(time < 5000, `${time} ms`);
 });

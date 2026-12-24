@@ -159,3 +159,42 @@ test("Keep order never exchanges photos, is remembered, and follows a sort", asy
   await layouts(page);
   await expect(button("Keep order")).toHaveAttribute("aria-pressed", "true");
 });
+
+test("Auto design uses the best match and follows Best fit or Keep order", async ({
+  page,
+}) => {
+  const before = await project(page);
+  const design = async () => {
+    await page.locator(".asset-tile").first().click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.getByRole("button", { name: "Auto design" }).click();
+    await expect(page.locator(".toast")).toContainText("photos placed");
+    const { spreads } = await project(page);
+    return spreads.filter(
+      (s: any) =>
+        JSON.stringify(s) !==
+        JSON.stringify(before.spreads.find((old: any) => old.id === s.id)),
+    );
+  };
+  const designed = await design();
+  expect(designed.length).toBeGreaterThan(1);
+
+  // The design is the first choice, and stepping through all comes back to it.
+  await layouts(page);
+  await expect(choices(page).first()).toContainText("Best match");
+  await expect(choices(page).first()).toHaveAttribute("aria-pressed", "true");
+  const count = await choices(page).count();
+  await page.keyboard.press("Escape");
+  for (let i = 0; i < count; i++) await next(page).click();
+  const after = (await project(page)).spreads;
+  expect(after.find((s: any) => s.id === designed[0].id)).toEqual(designed[0]);
+  for (let i = 0; i <= count; i++) await undo(page).click();
+  expect((await project(page)).spreads).toEqual(before.spreads);
+
+  // Keep order: the photos of all designed spreads follow the album.
+  await layouts(page);
+  await page.getByRole("button", { name: "Keep order", exact: true }).click();
+  await page.keyboard.press("Escape");
+  const kept = await design();
+  expect(kept.flatMap(order)).toEqual(before.assets.map((a: any) => a.id));
+});
