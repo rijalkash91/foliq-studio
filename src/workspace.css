@@ -2211,34 +2211,11 @@ select:focus-visible {
   flex: 0 0 auto;
   padding-inline: 10px;
 }
-.bleed-layout-note {
+.layout-note {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
   margin-bottom: 14px;
-}
-.proof-bleed {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  color: var(--text);
-  background: var(--surface);
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-}
-.proof-bleed input {
-  margin: 3px 0 0;
-  accent-color: var(--green);
-}
-.proof-bleed strong {
-  font-size: 12px;
-}
-.proof-bleed small {
-  display: block;
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 4px;
 }
 .modal-backdrop.cover {
   background: var(--canvas);

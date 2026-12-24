@@ -36,14 +36,14 @@ The project owner hasn't selected a source-code license yet. The demo photos car
 ## What works
 
 - Managed JPEG, PNG and WebP import, local original storage, search, selection, drag to place, and an editable sample album.
-- Album dimensions, target PPI, safe-zone guides and stored bleed preset.
+- Album dimensions, target PPI, safe zone.
 - A catalog of 18 layout presets for 1–8 photos, filtered by available geometry, including edge-to-edge layouts, fold avoidance, opening-right / closing-left pages, spread background colors and saved custom templates.
 - Normalized crops, drag to pan, crop zoom/reset, stable frame IDs, up to 50 persisted undo/redo steps, spread duplication/reordering and locks.
 - Essentials, Studio and Focus workspaces; light/dark themes; preview that disables canvas editing.
 - Transactional IndexedDB autosave after 600 ms of inactivity, recovery on reload, and portable `.foliq` download/open including current original files, even when an autosave write fails.
 - Retouch refresh across all usages: matching proportions preserve crops; different proportions refit crops and require review. All prior original versions remain in local storage for undo. CSV includes every usage; filename list is unique.
 - Live preflight checks for missing stored originals, out-of-bounds geometry, fold crossings, effective PPI, empty spreads and retouch review. Findings navigate to their exact spread/frame.
-- **Export for Print** (Mac app): full-resolution sRGB JPEGs without a watermark, 300 PPI unless you choose otherwise, with optional bleed. Test on copies. Not lab-certified. Do not send production jobs without validation.
+- **Export for Print** (Mac app): full-resolution sRGB JPEGs without a watermark, 300 PPI unless you choose otherwise. Test on copies. Not lab-certified. Do not send production jobs without validation.
 - Watermarked JPEG screen proofs (72/100/150 PPI), whole-album ZIPs and a revision-specific report. Opening/closing pages export only the active single page.
 
 ## Shortcuts
@@ -65,7 +65,7 @@ Normal field and dialog keyboard navigation is preserved.
 
 ## Current boundaries
 
-This is an **editor alpha, not a print-pilot release**. Print files are always sRGB and have not been checked against a test print or any lab; there is no PDF, TrimBox or lab profile. CMYK photos are refused. Screen proofs can optionally include the project bleed using extended edge pixels. No print-readiness or crash-recovery certification is claimed.
+This is an **editor alpha, not a print-pilot release**. Print files are always sRGB and have not been checked against a test print or any lab; there is no PDF, TrimBox or lab profile. CMYK photos are refused. There is no bleed. No print-readiness or crash-recovery certification is claimed.
 
 Portable import supports Foliq Studio v1 projects. V4–V6 migration needs a representative portable fixture with cleared photo rights.
 

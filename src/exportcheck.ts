@@ -6,7 +6,6 @@ export type ExportSettings = {
   /** The spreads to export, in any order. */
   spreadIds: string[];
   ppi: number;
-  bleed: boolean;
 };
 export type ExportCheck = {
   findings: Finding[];
@@ -22,7 +21,7 @@ export type ExportCheck = {
 /** Preflight for what is about to be exported, and nothing else. */
 export function checkExport(
   project: Project,
-  { kind, spreadIds, ppi, bleed }: ExportSettings,
+  { kind, spreadIds, ppi }: ExportSettings,
   availableVersions: Set<string>,
   photos: Record<string, PhotoStatus>,
   /** What only matters for this kind of export. */
@@ -53,7 +52,6 @@ export function checkExport(
       project.revision,
       scope.map((s) => s.id),
       ppi,
-      bleed,
       findings.map((f) => [f.id, f.title]),
     ]),
   };
@@ -72,7 +70,6 @@ export function placeOf(project: Project, finding: Finding): string {
 const kinds: Record<string, string> = {
   ppi: "low resolution",
   color: "without a color profile",
-  bleed: "with a stretched edge in the bleed",
   review: "retouched, crop not reviewed",
   empty: "empty",
 };

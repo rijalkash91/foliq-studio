@@ -140,7 +140,6 @@ import {
   colorFindings,
   printFindings,
   printPpi,
-  printSize,
   renderPrint,
 } from "./print.ts";
 import MenuButton from "./MenuButton.tsx";
@@ -608,12 +607,6 @@ function AlbumCanvas({
       )}
       {guides && (
         <>
-          <div
-            className="safe-guide"
-            style={{
-              inset: `${(project.safeZone / project.pageHeight) * 100}% ${(project.safeZone / (project.pageWidth * 2)) * 100}%`,
-            }}
-          />
           <div className="fold-guide" />
           <div className="fold-shadow" />
         </>
@@ -744,7 +737,6 @@ export default function App() {
     [filter, setFilter] = useState(""),
     [search, setSearch] = useState("");
   const [proofPpi, setProofPpi] = useState(100),
-    [includeBleed, setIncludeBleed] = useState(false),
     [exportScope, setExportScope] = useState<"current" | "all">("all"),
     [exportKind, setExportKind] = useState<"proof" | "print">("proof"),
     [ppiForPrint, setPpiForPrint] = useState(String(printPpi.usual)),
@@ -755,7 +747,6 @@ export default function App() {
       client: "",
       width: 12,
       height: 12,
-      bleed: 0.125,
       safeZone: 0.25,
       targetPpi: 300,
     });
@@ -883,7 +874,6 @@ export default function App() {
           ? [active.id]
           : [],
     ppi: exportKind === "print" ? Number(ppiForPrint) : proofPpi,
-    bleed: includeBleed && project.bleed > 0,
   };
   const checkNow = (
     p: Project,
@@ -902,7 +892,6 @@ export default function App() {
             p.spreads.filter((s) => settings.spreadIds.includes(s.id)),
             colors,
             settings.ppi,
-            settings.bleed,
           )
         : [],
     );
@@ -2431,7 +2420,6 @@ export default function App() {
       client: kind === "new" ? "" : project.client,
       width: project.pageWidth,
       height: project.pageHeight,
-      bleed: project.bleed,
       safeZone: project.safeZone,
       targetPpi: project.targetPpi,
     });
@@ -2453,7 +2441,6 @@ export default function App() {
         form.width,
         form.height,
       );
-      p.bleed = form.bleed;
       p.safeZone = form.safeZone;
       p.targetPpi = form.targetPpi;
       change(p);
@@ -2468,7 +2455,6 @@ export default function App() {
         client: form.client,
         pageWidth: form.width,
         pageHeight: form.height,
-        bleed: form.bleed,
         safeZone: form.safeZone,
         targetPpi: form.targetPpi,
       };
@@ -2546,33 +2532,16 @@ export default function App() {
       const blob =
         settings.kind === "print"
           ? new Blob(
-              [
-                (
-                  await renderPrint(
-                    p,
-                    pages[0],
-                    urls,
-                    settings.ppi,
-                    settings.bleed,
-                  )
-                ).data,
-              ],
+              [(await renderPrint(p, pages[0], urls, settings.ppi)).data],
               { type: "image/jpeg" },
             )
           : one
-            ? await renderSpread(
-                p,
-                pages[0],
-                urls,
-                settings.ppi,
-                settings.bleed,
-              )
+            ? await renderSpread(p, pages[0], urls, settings.ppi)
             : await albumZip(
                 p,
                 urls,
                 settings.ppi,
                 setBusy,
-                settings.bleed,
                 findings,
                 stop.signal,
               );
@@ -2618,7 +2587,6 @@ export default function App() {
           spread,
           urls,
           settings.ppi,
-          settings.bleed,
         );
         stop.signal.throwIfAborted();
         const file = `${String(i + 1).padStart(3, "0")}-${spread.side}.jpg`;
@@ -2626,7 +2594,6 @@ export default function App() {
         files.push({ file, width, height });
       }
       await check();
-      const { bleed } = printSize(p, "spread", settings.ppi, settings.bleed);
       await exportPage(
         "export-report.json",
         new TextEncoder().encode(
@@ -2638,7 +2605,6 @@ export default function App() {
               type: "print",
               ppi: settings.ppi,
               trimInches: { page: p.pageWidth, height: p.pageHeight },
-              bleedPixelsPerEdge: bleed,
               color: "sRGB IEC61966-2.1, embedded",
               certifiedByLab: false,
               pages: files,
@@ -3983,10 +3949,6 @@ export default function App() {
                         <span>Safe zone</span>
                         <b>{project.safeZone} in</b>
                       </div>
-                      <div className="spec-row">
-                        <span>Bleed preset</span>
-                        <b>{project.bleed} in</b>
-                      </div>
                     </div>
                     <div className="inspector-section">
                       <button
@@ -4684,20 +4646,6 @@ export default function App() {
                   />
                 </label>
                 <label className="field-label">
-                  Bleed preset (in)
-                  <input
-                    type="number"
-                    min="0"
-                    max="1"
-                    step="0.001"
-                    required
-                    value={form.bleed}
-                    onChange={(e) =>
-                      setForm({ ...form, bleed: Number(e.target.value) })
-                    }
-                  />
-                </label>
-                <label className="field-label">
                   Safe zone (in)
                   <input
                     type="number"
@@ -4734,8 +4682,7 @@ export default function App() {
                       desktop
                       ? ""
                       : " The current album remains available through Undo. Download a portable backup to keep it independently."
-                    : " Changing page dimensions refits photo crops."}{" "}
-                  You can include this bleed width in a screen proof.
+                    : " Changing page dimensions refits photo crops."}
                 </p>
               </div>
               <div className="modal-actions">
@@ -4782,11 +4729,11 @@ export default function App() {
                 </div>
               </div>
               {layoutFilter === "bleed" && (
-                <p className="bleed-layout-note">
+                <p className="layout-note">
                   Photos reach the outside trim edges.{" "}
                   {active.side === "spread" && project.fold === "avoid"
                     ? "The center gutter stays clear. Choose Across under Fold protection to fill across it."
-                    : "To show artwork beyond the trim, turn on Include bleed when you export."}
+                    : ""}
                 </p>
               )}
               <div className="layout-gallery">
@@ -4904,22 +4851,6 @@ export default function App() {
                   </select>
                 </label>
               )}
-              <label className="proof-bleed">
-                <input
-                  type="checkbox"
-                  checked={includeBleed && project.bleed > 0}
-                  disabled={project.bleed <= 0}
-                  onChange={(e) => setIncludeBleed(e.target.checked)}
-                />
-                <span>
-                  <strong>Include bleed ({project.bleed} in per edge)</strong>
-                  <small>
-                    {exportKind === "print"
-                      ? "Ask your lab. Uses more of the photo where the crop leaves some over."
-                      : "Extends the trim edge pixels into the bleed area for review."}
-                  </small>
-                </span>
-              </label>
               <div
                 className={`export-check ${exportCheck.errors.length ? "has-errors" : ""}`}
               >

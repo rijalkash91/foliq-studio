@@ -39,6 +39,7 @@ export type Project = {
   client: string;
   pageWidth: number;
   pageHeight: number;
+  /** No longer used. Kept so that every version can read the file. */
   bleed: number;
   safeZone: number;
   targetPpi: number;
@@ -418,7 +419,7 @@ export function preflight(
   findings.push({
     id: "print",
     level: "info",
-    title: "Colors and bleed are checked for print",
+    title: "Colors are checked for print",
     detail: `${project.spreads.length} spreads · ${project.pageWidth * 2} × ${project.pageHeight} in. Export for Print reads the color profile of every photo. Print files are sRGB and not certified by a lab.`,
   });
   return findings;

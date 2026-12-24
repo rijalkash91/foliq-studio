@@ -30,7 +30,6 @@ const settings = (p: ReturnType<typeof album>, ...spreads: number[]) => ({
     (i) => p.spreads[i].id,
   ),
   ppi: 100,
-  bleed: false,
   kind: "proof" as const,
 });
 const ids = (list: { id: string }[]) => list.map((f) => f.id.split("-")[0]);
@@ -124,7 +123,6 @@ test("what was agreed to ends with an edit, other settings or a new finding", ()
     checkExport({ ...p, revision: p.revision + 1 }, settings(p), all, {}),
     checkExport(p, settings(p, 0), all, {}),
     checkExport(p, { ...settings(p), ppi: 150 }, all, {}),
-    checkExport(p, { ...settings(p), bleed: true }, all, {}),
     checkExport(p, settings(p), new Set(["a-v1"]), {}),
     checkExport(p, { ...settings(p), kind: "print" }, all, {}),
   ];

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Incomplete, readColor } from "../src/color.ts";
 import { finishJpeg, srgbProfile } from "../src/jpeg.ts";
-import { pieces, printFindings, printSize } from "../src/print.ts";
+import { printFindings, printSize } from "../src/print.ts";
 import { blankProject, makeSpread } from "../src/model.ts";
 import type { Asset } from "../src/model.ts";
 
@@ -171,42 +171,21 @@ test("a page gets its resolution and profile, and the picture stays as it is", (
 });
 
 test("pages have their printed size in pixels", () => {
-  const p = { pageWidth: 12, pageHeight: 12, bleed: 0.125 };
-  const size = (side: "spread" | "opening", bleed: boolean, ppi = 300) => {
-    const { width, height } = printSize(p, side, ppi, bleed);
+  const p = { pageWidth: 12, pageHeight: 12 };
+  const size = (side: "spread" | "opening", ppi = 300) => {
+    const { width, height } = printSize(p, side, ppi);
     return [width, height];
   };
-  assert.deepEqual(size("spread", false), [7200, 3600]);
-  assert.deepEqual(size("opening", false), [3600, 3600]);
-  assert.deepEqual(size("spread", true), [7276, 3676]);
+  assert.deepEqual(size("spread"), [7200, 3600]);
+  assert.deepEqual(size("opening"), [3600, 3600]);
   // The fold is between two pixels, also when a page is not whole.
   assert.equal(
-    printSize({ ...p, pageWidth: 8.27 }, "spread", 301, false).width % 2,
+    printSize({ ...p, pageWidth: 8.27 }, "spread", 301).width % 2,
     0,
   );
 });
 
-test("bleed shows more of the photo, or says that its edge is stretched", () => {
-  const draw = (from: number, length: number) =>
-    pieces(0, 1000, 1000, 40, { from, length }, 4000);
-  // Two pixels of the photo for each on paper, and enough left on both sides.
-  assert.deepEqual(draw(1000, 2000), [
-    { at: -40, size: 1080, from: 920, length: 2160 },
-  ]);
-  assert.deepEqual(draw(0, 4000), [
-    { at: -40, size: 40, from: 0, length: 1, stretched: true },
-    { at: 0, size: 1000, from: 0, length: 4000 },
-    { at: 1000, size: 40, from: 3999, length: 1, stretched: true },
-  ]);
-  // Inside the paper, or without bleed, nothing is added.
-  const crop = { from: 0, length: 4000 };
-  assert.equal(pieces(10, 990, 1000, 40, crop, 4000).length, 1);
-  assert.deepEqual(pieces(0, 1000, 1000, 0, crop, 4000), [
-    { at: 0, size: 1000, ...crop },
-  ]);
-});
-
-test("print finds colors, bleed and sizes it cannot do right", () => {
+test("print finds colors and sizes it cannot do right", () => {
   const p = blankProject("Album", "", 12, 12);
   const asset: Asset = {
     id: "a",
@@ -225,8 +204,8 @@ test("print finds colors, bleed and sizes it cannot do right", () => {
     ...{ x: 0, y: 0, width: 0.5, height: 1 },
     crop: { x: 0, y: 0, width: 1, height: 1 },
   });
-  const find = (color: any, ppi = 300, bleed = false) =>
-    printFindings(p, p.spreads, color ? { v: color } : {}, ppi, bleed).map(
+  const find = (color: any, ppi = 300) =>
+    printFindings(p, p.spreads, color ? { v: color } : {}, ppi).map(
       (f) => `${f.level} ${f.id.split("-")[0]}`,
     );
   const good = { model: "rgb", profile: "Display P3" };
@@ -236,9 +215,6 @@ test("print finds colors, bleed and sizes it cannot do right", () => {
     "error color",
   ]);
   assert.deepEqual(find({ ...good, problem: "damaged" }), ["error color"]);
-  assert.deepEqual(find(good, 300, true), ["warning bleed"]);
-  p.spreads[0].frames[0].crop = { x: 0.1, y: 0.1, width: 0.8, height: 0.8 };
-  assert.deepEqual(find(good, 300, true), []);
   for (const ppi of [149, 601, 300.5, 0, NaN])
     assert.deepEqual(find(good, ppi), ["error resolution"]);
   // Said, instead of making it smaller.

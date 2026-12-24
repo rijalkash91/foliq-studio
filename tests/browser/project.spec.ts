@@ -698,7 +698,9 @@ test("a new project asks about unsaved work and never inherits the file", async 
   await page.keyboard.press("ControlOrMeta+n");
   await answer(page, "Don’t save");
   const form = page.getByRole("dialog", { name: "Start a new story" });
-  await expect(form).toContainText("Full spread: 24 × 12 inches. You can");
+  await expect(form).toContainText("Full spread: 24 × 12 inches.");
+  // The note about Undo is only for the browser.
+  await expect(form).not.toContainText("Undo");
   await page.getByLabel("Album name", { exact: true }).fill("Another");
   await page.getByRole("button", { name: "Create album" }).click();
   await expect(title(page, "Another")).toBeVisible();
@@ -1127,7 +1129,7 @@ test("print export writes every page in full size to a folder, without a waterma
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-test("the open spread is saved as one print file, with bleed and another resolution", async ({
+test("the open spread is saved as one print file in another resolution", async ({
   page,
 }) => {
   await openForExport(page, allReady);
@@ -1147,7 +1149,6 @@ test("the open spread is saved as one print file, with bleed and another resolut
   await expect(dialog).toContainText("Choose a lower resolution");
   await ppi.fill("200");
   await dialog.getByLabel("Export scope").selectOption("current");
-  await dialog.getByRole("checkbox").check();
   await printNow(page);
   await expect(page.locator(".toast")).toContainText("1 page for print saved");
   const { files, folder } = await native(page);

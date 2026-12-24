@@ -1,4 +1,4 @@
-import type { Asset, Finding, Frame, Project, Spread } from "./model.ts";
+import type { Asset, Finding, Project, Spread } from "./model.ts";
 import type { PhotoColor } from "./color.ts";
 import { finishJpeg, srgbProfile } from "./jpeg.ts";
 import { readImage } from "./storage.ts";
@@ -10,122 +10,16 @@ const longestSide = 16_000;
 
 /** The size of a page or spread in whole pixels. */
 export function printSize(
-  project: Pick<Project, "pageWidth" | "pageHeight" | "bleed">,
+  project: Pick<Project, "pageWidth" | "pageHeight">,
   side: Spread["side"],
   ppi: number,
-  withBleed: boolean,
 ) {
   // From one page, so that the fold always lies between two pixels.
-  const page = Math.round(project.pageWidth * ppi),
-    trimHeight = Math.round(project.pageHeight * ppi),
-    bleed = withBleed ? Math.round(project.bleed * ppi) : 0,
-    trimWidth = side === "spread" ? page * 2 : page;
+  const page = Math.round(project.pageWidth * ppi);
   return {
     page,
-    trimWidth,
-    trimHeight,
-    bleed,
-    width: trimWidth + 2 * bleed,
-    height: trimHeight + 2 * bleed,
-  };
-}
-
-/** One piece of a frame along one direction, on the paper and in the photo. */
-export type Piece = {
-  at: number;
-  size: number;
-  from: number;
-  length: number;
-  stretched?: true;
-};
-
-/**
- * Where a frame is drawn along one direction. At the edge of the paper it goes
- * on into the bleed: with more of the photo where the crop left some over, and
- * otherwise with its outermost pixels pulled out.
- */
-export function pieces(
-  start: number,
-  end: number,
-  paper: number,
-  bleed: number,
-  crop: { from: number; length: number },
-  photo: number,
-): Piece[] {
-  const main: Piece = { at: start, size: end - start, ...crop };
-  if (!bleed) return [main];
-  const need = (bleed * crop.length) / (end - start);
-  const before: Piece[] = [],
-    after: Piece[] = [];
-  // Half a pixel of the photo is never seen, but rounding may leave it over.
-  if (start <= 0) {
-    if (crop.from >= need - 0.5) {
-      const more = Math.min(need, crop.from);
-      main.at -= bleed;
-      main.size += bleed;
-      main.from -= more;
-      main.length += more;
-    } else
-      before.push({
-        at: start - bleed,
-        size: bleed,
-        from: crop.from,
-        length: 1,
-        stretched: true,
-      });
-  }
-  if (end >= paper) {
-    const left = photo - crop.from - crop.length;
-    if (left >= need - 0.5) {
-      main.size += bleed;
-      main.length += Math.max(0, Math.min(need, left));
-    } else
-      after.push({
-        at: end,
-        size: bleed,
-        from: crop.from + crop.length - 1,
-        length: 1,
-        stretched: true,
-      });
-  }
-  return [...before, main, ...after];
-}
-
-function framePieces(
-  project: Project,
-  spread: Spread,
-  frame: Frame,
-  photo: { width: number; height: number },
-  ppi: number,
-  withBleed: boolean,
-) {
-  const { page, trimWidth, trimHeight, bleed } = printSize(
-    project,
-    spread.side,
-    ppi,
-    withBleed,
-  );
-  const offset = spread.side === "opening" ? page : 0;
-  // Whole pixels, so that edges are sharp and nothing shines through.
-  const edge = (share: number, size: number) => Math.round(share * size);
-  const c = frame.crop;
-  return {
-    across: pieces(
-      edge(frame.x, page * 2) - offset,
-      edge(frame.x + frame.width, page * 2) - offset,
-      trimWidth,
-      bleed,
-      { from: c.x * photo.width, length: c.width * photo.width },
-      photo.width,
-    ),
-    down: pieces(
-      edge(frame.y, trimHeight),
-      edge(frame.y + frame.height, trimHeight),
-      trimHeight,
-      bleed,
-      { from: c.y * photo.height, length: c.height * photo.height },
-      photo.height,
-    ),
+    width: side === "spread" ? page * 2 : page,
+    height: Math.round(project.pageHeight * ppi),
   };
 }
 
@@ -135,7 +29,6 @@ export function printFindings(
   spreads: Spread[],
   colors: Record<string, PhotoColor>,
   ppi: number,
-  withBleed: boolean,
 ): Finding[] {
   const findings: Finding[] = [];
   const { least, most } = printPpi;
@@ -149,7 +42,7 @@ export function printFindings(
       },
     ];
   for (const spread of spreads) {
-    const { width, height } = printSize(project, spread.side, ppi, withBleed);
+    const { width, height } = printSize(project, spread.side, ppi);
     if (width * height > mostPixels || Math.max(width, height) > longestSide) {
       findings.push({
         id: "too-large",
@@ -164,24 +57,12 @@ export function printFindings(
     for (const frame of spread.frames) {
       const asset = project.assets.find((a) => a.id === frame.assetId);
       if (!asset) continue;
-      const place = { spreadId: spread.id, frameId: frame.id };
-      findings.push(...colorFindings(asset, colors[asset.version], place));
-      const { across, down } = framePieces(
-        project,
-        spread,
-        frame,
-        asset,
-        ppi,
-        withBleed,
+      findings.push(
+        ...colorFindings(asset, colors[asset.version], {
+          spreadId: spread.id,
+          frameId: frame.id,
+        }),
       );
-      if ([...across, ...down].some((piece) => piece.stretched))
-        findings.push({
-          id: `bleed-${frame.id}`,
-          level: "warning",
-          title: "Bleed without photo",
-          detail: `${asset.filename} has nothing left beyond the trim, so its edge is stretched into the bleed. Zoom in a little to give it some.`,
-          ...place,
-        });
     }
   return findings;
 }
@@ -237,14 +118,8 @@ export async function renderPrint(
   spread: Spread,
   urls: Record<string, string>,
   ppi: number,
-  withBleed: boolean,
 ): Promise<{ data: Uint8Array<ArrayBuffer>; width: number; height: number }> {
-  const { width, height, bleed } = printSize(
-    project,
-    spread.side,
-    ppi,
-    withBleed,
-  );
+  const { page, width, height } = printSize(project, spread.side, ppi);
   const number = project.spreads.indexOf(spread) + 1;
   const canvas = document.createElement("canvas");
   canvas.width = width;
@@ -256,7 +131,10 @@ export async function renderPrint(
     ctx.fillRect(0, 0, width, height);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = "high";
-    ctx.translate(bleed, bleed);
+    const offset = spread.side === "opening" ? page : 0;
+    // Whole pixels, so that edges are sharp and nothing shines through.
+    const across = (x: number) => Math.round(x * page * 2) - offset,
+      down = (y: number) => Math.round(y * height);
     for (const frame of spread.frames) {
       const asset = project.assets.find((a) => a.id === frame.assetId);
       const url = asset && urls[asset.version];
@@ -273,21 +151,20 @@ export async function renderPrint(
         throw new Error(
           `Nothing was exported. ${asset.filename} on spread ${number} no longer has the same dimensions. Refresh it in Retouch.`,
         );
-      const { across, down } = framePieces(
-        project,
-        spread,
-        frame,
-        asset,
-        ppi,
-        withBleed,
+      const { crop } = frame,
+        left = across(frame.x),
+        top = down(frame.y);
+      ctx.drawImage(
+        image,
+        crop.x * asset.width,
+        crop.y * asset.height,
+        crop.width * asset.width,
+        crop.height * asset.height,
+        left,
+        top,
+        across(frame.x + frame.width) - left,
+        down(frame.y + frame.height) - top,
       );
-      for (const x of across)
-        for (const y of down)
-          ctx.drawImage(
-            image,
-            ...[x.from, y.from, x.length, y.length],
-            ...[x.at, y.at, x.size, y.size],
-          );
     }
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", 0.95),

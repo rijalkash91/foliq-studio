@@ -15,7 +15,7 @@ Updated: 24 December 2026
 The header has one **Export** menu: **Export for Print** (Mac app only) and **Export for Proof**, which is the watermarked proof as before. The CSV stays in Retouch.
 
 - **Pages:** drawn from the originals (`src/print.ts`), without a watermark or guides, in the order of the frames, so free arrangements (W5) look as on the screen. A cover page is only its own page. A 12 × 12 inch page is 3600 × 3600 pixels at 300 PPI and a spread 7200 × 3600. The resolution is a whole number from 150 to 600; a page above 100 megapixels is refused, never made smaller.
-- **Bleed**, off by default: where a photo reaches the trim, more of it is shown beyond the trim when the crop left enough over. Otherwise its outermost pixels are stretched, and that is a warning for each photo. Ask the lab which one it accepts.
+- **No bleed**, by decision of the owner on 25 December: the print shop takes JPEGs of the page as it is. The option, its settings and the extended edges are gone from print and proof. `bleed` stays in the project file, unused, so that old and new versions read each other. The dashed safe-zone box is gone from the editor too; dragged photos still line up with it, and Guides shows the fold.
 - **Color:** each original is converted from its own embedded profile to sRGB once, by WebKit, and the page contains an sRGB profile (`src/jpeg.ts`). Very saturated colors of wide profiles are clipped. No other output profile yet.
   - Handled: RGB and gray JPEG, PNG and WebP with a profile.
   - A warning: no profile; it counts as sRGB.

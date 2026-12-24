@@ -267,7 +267,6 @@ test("exports full spreads, opening/closing single pages and a revision report",
   expect(Object.keys(zip)).toHaveLength(7);
   const report = JSON.parse(new TextDecoder().decode(zip["proof-report.json"]));
   expect(report.iccVerified).toBe(false);
-  expect(report.bleedIncluded).toBe(false);
   expect(report.type).toBe("screen-proof");
   const dimensions = async (bytes: Uint8Array) =>
     page.evaluate(async (encoded) => {
@@ -368,7 +367,7 @@ test("a portable backup still includes unsaved originals when storage writes fai
   );
 });
 
-test("offers full bleed layouts and exports an optional bleed proof without resizing the trim", async ({
+test("offers full bleed layouts and exports them at the size of the page", async ({
   page,
 }) => {
   const before = await snapshot(page);
@@ -398,46 +397,26 @@ test("offers full bleed layouts and exports an optional bleed proof without resi
   expect(edited.project.spreads[1].frames[0].width).toBeLessThan(0.5);
   await page.getByRole("button", { name: "Export", exact: true }).click();
   await page.getByRole("menuitem", { name: /for Proof/ }).click();
-  await dialog.getByRole("checkbox", { name: /Include bleed/ }).check();
+  // Bleed is not offered: the shop prints the page as it is.
+  await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   const download = page.waitForEvent("download");
   await dialog
     .getByRole("button", { name: "Export proof", exact: true })
     .click();
   const proof = await download;
   const zip = unzipSync(new Uint8Array(await readFile((await proof.path())!)));
-  const report = JSON.parse(new TextDecoder().decode(zip["proof-report.json"]));
-  expect(report).toMatchObject({
-    bleedIncluded: true,
-    bleedInchesPerEdge: 0.125,
-    bleedPixelsPerEdge: 13,
-    bleedMethod: "edge-extension",
-  });
   for (const [name, width] of [
-    ["001-opening.jpg", 1226],
-    ["002-spread.jpg", 2426],
-    ["006-closing.jpg", 1226],
+    ["001-opening.jpg", 1200],
+    ["002-spread.jpg", 2400],
+    ["006-closing.jpg", 1200],
   ] as const) {
     const result = await page.evaluate(async (encoded) => {
       const img = new Image();
       img.src = `data:image/jpeg;base64,${encoded}`;
       await img.decode();
-      const canvas = document.createElement("canvas");
-      canvas.width = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(img, 0, 0);
-      const outside = ctx.getImageData(2, 100, 1, 1).data;
-      const edge = ctx.getImageData(13, 100, 1, 1).data;
-      return {
-        width: img.naturalWidth,
-        height: img.naturalHeight,
-        edgeDifference: Math.max(
-          ...[0, 1, 2].map((i) => Math.abs(outside[i] - edge[i])),
-        ),
-      };
+      return { width: img.naturalWidth, height: img.naturalHeight };
     }, Buffer.from(zip[name]).toString("base64"));
-    expect(result).toMatchObject({ width, height: 1226 });
-    expect(result.edgeDifference).toBeLessThan(30);
+    expect(result).toEqual({ width, height: 1200 });
   }
 });
 

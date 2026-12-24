@@ -8,11 +8,11 @@ The first milestone is a functional editor and testable document/storage/export 
 | P0-02 Recovery     | Atomic IndexedDB document/original writes and persisted history; reload and failed-write rollback tested; forced OS/process termination, full disk and unplugged drive tests pending |
 | P0-03 Assets       | Managed local copies, unique IDs, content fingerprints, no filename-based relinking; linked folders and proxies pending                                                              |
 | P0-04 Editor       | Three workspaces, two themes, crop/zoom, layouts, undo/redo, storyboard reorder, spread locks, saved templates                                                                       |
-| P0-05 Geometry     | 1–8 photo layouts, fold avoidance, single opening/closing proof pages tested; custom template editor, physical bleed and measured print safe zones pending                           |
+| P0-05 Geometry     | 1–8 photo layouts, fold avoidance, single opening/closing proof pages tested; custom template editor, measured print safe zones pending                                              |
 | P0-06 Retouch      | All-usage CSV, unique filename list, refresh with crop preservation and changed-proportion review; native watcher/Lightroom integration pending                                      |
 | P0-07 Color        | Profiles read before print; converted to sRGB by WebKit and embedded; CMYK refused; no lab profiles                                                                                  |
 | P0-08 Preflight    | Missing stored assets, geometry bounds, fold crossing, PPI, empty spreads, retouch flags; lab-preset rules and recorded exceptions pending                                           |
-| P0-09 Output       | JPEG proof and whole-album ZIP/report with optional edge-extended bleed; print JPEG in the Mac app, no test print yet; PDF pending                                                   |
+| P0-09 Output       | JPEG proof and whole-album ZIP/report, without bleed (owner decision); print JPEG in the Mac app, no test print yet; PDF pending                                                     |
 | P1 Proofing/Studio | Local preview only; no links, comments, approvals, access control or cloud                                                                                                           |
 | P2 AI/Ecosystem    | Out of scope for this build                                                                                                                                                          |
 

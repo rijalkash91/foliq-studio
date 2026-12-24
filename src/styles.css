@@ -824,12 +824,6 @@ input[type="number"] {
   pointer-events: none;
   z-index: 6;
 }
-.safe-guide {
-  position: absolute;
-  border: 1px dashed #86a76663;
-  pointer-events: none;
-  z-index: 6;
-}
 .inactive-page {
   position: absolute;
   width: 50%;
