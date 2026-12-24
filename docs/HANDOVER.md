@@ -62,6 +62,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## W2 Add a spread between two others
+
+From the owner's list of 24 December 2026; the spec has no task ID for it.
+
+- A plus shows in the gap between two spreads of the panel, only while the pointer is there. It adds a spread in that place and opens it, as one undo step. Selected photos go into it, as with **Add spread**.
+- `.spread-gap` takes no room, so the panel looks as before. It is absent in Preview and while something is dragged.
+- The buttons are not in the Tab order, or every spread would need two Tabs. With the keyboard: **Add spread**, then Option+Shift and an arrow key.
+- There is no plus before the first or after the last spread. **Add spread** still adds at the end.
+
 ## W1 Drag spreads in the spread panel
 
 Confirmed by the owner in the Mac app on 24 December 2026 (build `939a445`).

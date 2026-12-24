@@ -1000,6 +1000,54 @@ select:focus-visible {
   user-select: none;
   -webkit-user-select: none;
 }
+/* Takes no room of its own: it cancels the gap of the list it adds. */
+.app .spread-gap {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 0;
+  width: 0;
+  margin-left: -10px;
+}
+.app .spread-gap button {
+  position: absolute;
+  top: 0;
+  left: -5px;
+  display: grid;
+  width: 20px;
+  height: 74px;
+  padding: 0;
+  place-items: center;
+  background: none;
+  border: 0;
+  opacity: 0;
+}
+.app .spread-gap button:hover,
+.app .spread-gap button:focus-visible {
+  opacity: 1;
+}
+.app .spread-gap button span {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  color: #163c2b;
+  place-items: center;
+  background: #9bd13a;
+  border-radius: 50%;
+}
+.app.workspace-studio .spread-gap {
+  height: 0;
+  margin: -15px 0 0;
+  width: auto;
+}
+.app.workspace-studio .spread-gap button {
+  top: -3px;
+  left: 0;
+  width: 100%;
+  height: 21px;
+}
+.dragging-photo .spread-gap {
+  display: none;
+}
 /* The line where a dragged spread goes, in the middle of the gap. */
 .spread-thumb.insert-before::before,
 .spread-thumb.insert-after::before {

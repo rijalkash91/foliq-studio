@@ -1,5 +1,12 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState, useMemo } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useMemo,
+} from "react";
 import type { PointerEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
@@ -2013,7 +2020,8 @@ export default function App() {
       }`,
     );
   }
-  function addSpread() {
+  /** At the end, or at this place. Selected photos go in, as always. */
+  function addSpread(at = project.spreads.length) {
     const assets = selectedAssets
       .map((id) => project.assets.find((a) => a.id === id))
       .filter((a): a is Asset => !!a);
@@ -2022,7 +2030,9 @@ export default function App() {
       project,
       `Untitled moment ${project.spreads.length + 1}`,
     );
-    change({ ...project, spreads: [...project.spreads, next] });
+    const spreads = [...project.spreads];
+    spreads.splice(at, 0, next);
+    change({ ...project, spreads });
     navigate(next.id);
     setSelectedAssets([]);
     setView("editor");
@@ -3061,7 +3071,10 @@ export default function App() {
                         <p>
                           Import your photos, then create your first spread.
                         </p>
-                        <button className="button primary" onClick={addSpread}>
+                        <button
+                          className="button primary"
+                          onClick={() => addSpread()}
+                        >
                           <Plus size={16} /> Create a spread
                         </button>
                       </div>
@@ -3476,7 +3489,7 @@ export default function App() {
                     </button>
                     <button
                       className="text-button"
-                      onClick={addSpread}
+                      onClick={() => addSpread()}
                       disabled={preview}
                     >
                       <Plus size={14} /> Add spread
@@ -3485,64 +3498,81 @@ export default function App() {
                 </div>
                 <div className="spread-list">
                   {project.spreads.map((s, i) => (
-                    <button
-                      key={s.id}
-                      className={`spread-thumb ${active?.id === s.id ? "active" : ""} ${chosenSpreads.length > 1 && chosenSpreads.includes(s) ? "chosen" : ""}`}
-                      aria-pressed={
-                        chosenSpreads.length > 1
-                          ? chosenSpreads.includes(s)
-                          : undefined
-                      }
-                      aria-current={active?.id === s.id ? "true" : undefined}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        showPageContext(s.id, e.clientX, e.clientY);
-                      }}
-                      onPointerDown={(e) => {
-                        // With these keys a press selects or asks for the menu.
-                        if (preview || e.metaKey || e.ctrlKey || e.shiftKey)
-                          return;
-                        spreadDrag.start(e, {
-                          id: s.id,
-                          count: spreadsWith(s.id).length,
-                          content: (
-                            <AlbumCanvas
-                              project={project}
-                              spread={s}
-                              urls={urls}
-                              photos={photos}
-                            />
-                          ),
-                        });
-                      }}
-                      onClick={(e) =>
-                        !preview && (e.metaKey || e.ctrlKey || e.shiftKey)
-                          ? selectSpread(s.id, e.shiftKey)
-                          : navigate(s.id)
-                      }
-                      data-id={s.id}
-                      title={`${s.title}${s.locked ? " · Locked" : ""}`}
-                    >
-                      <div>
-                        <AlbumCanvas
-                          project={project}
-                          spread={s}
-                          urls={urls}
-                          photos={photos}
-                        />
-                        {s.locked && (
-                          <LockKeyhole className="thumb-lock" size={11} />
-                        )}
-                      </div>
-                      <span>
-                        <b>{String(i + 1).padStart(2, "0")}</b>
-                        {s.title}
-                      </span>
-                    </button>
+                    <Fragment key={s.id}>
+                      {i > 0 && !preview && (
+                        <div className="spread-gap">
+                          <button
+                            // The panel stays one Tab per spread; Add spread and
+                            // Option+Shift+arrow do the same with the keyboard.
+                            tabIndex={-1}
+                            title="Add a spread here"
+                            aria-label={`Add a spread between ${i} and ${i + 1}`}
+                            onClick={() => addSpread(i)}
+                          >
+                            <span>
+                              <Plus size={12} strokeWidth={3} />
+                            </span>
+                          </button>
+                        </div>
+                      )}
+                      <button
+                        className={`spread-thumb ${active?.id === s.id ? "active" : ""} ${chosenSpreads.length > 1 && chosenSpreads.includes(s) ? "chosen" : ""}`}
+                        aria-pressed={
+                          chosenSpreads.length > 1
+                            ? chosenSpreads.includes(s)
+                            : undefined
+                        }
+                        aria-current={active?.id === s.id ? "true" : undefined}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          showPageContext(s.id, e.clientX, e.clientY);
+                        }}
+                        onPointerDown={(e) => {
+                          // With these keys a press selects or asks for the menu.
+                          if (preview || e.metaKey || e.ctrlKey || e.shiftKey)
+                            return;
+                          spreadDrag.start(e, {
+                            id: s.id,
+                            count: spreadsWith(s.id).length,
+                            content: (
+                              <AlbumCanvas
+                                project={project}
+                                spread={s}
+                                urls={urls}
+                                photos={photos}
+                              />
+                            ),
+                          });
+                        }}
+                        onClick={(e) =>
+                          !preview && (e.metaKey || e.ctrlKey || e.shiftKey)
+                            ? selectSpread(s.id, e.shiftKey)
+                            : navigate(s.id)
+                        }
+                        data-id={s.id}
+                        title={`${s.title}${s.locked ? " · Locked" : ""}`}
+                      >
+                        <div>
+                          <AlbumCanvas
+                            project={project}
+                            spread={s}
+                            urls={urls}
+                            photos={photos}
+                          />
+                          {s.locked && (
+                            <LockKeyhole className="thumb-lock" size={11} />
+                          )}
+                        </div>
+                        <span>
+                          <b>{String(i + 1).padStart(2, "0")}</b>
+                          {s.title}
+                        </span>
+                      </button>
+                    </Fragment>
                   ))}
                   <button
                     className="add-spread-tile"
-                    onClick={addSpread}
+                    onClick={() => addSpread()}
                     disabled={preview}
                   >
                     <Plus size={20} />
@@ -3563,7 +3593,7 @@ export default function App() {
                   spread.
                 </p>
               </div>
-              <button className="button primary" onClick={addSpread}>
+              <button className="button primary" onClick={() => addSpread()}>
                 <Plus size={16} /> Add spread
               </button>
             </div>
@@ -3682,7 +3712,7 @@ export default function App() {
               <div className="empty-view">
                 <Images size={30} />
                 <h2>Your storyboard is ready for its first moment.</h2>
-                <button className="button" onClick={addSpread}>
+                <button className="button" onClick={() => addSpread()}>
                   Create a spread
                 </button>
               </div>

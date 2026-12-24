@@ -98,3 +98,48 @@ test("the open spread moves with Alt, Shift and the arrow keys", async ({
   await page.keyboard.press("Alt+Shift+ArrowLeft");
   expect(await order(page)).toEqual(before);
 });
+
+for (const workspace of ["Essentials", "Studio"])
+  test(`a spread is added between two others in ${workspace}`, async ({
+    page,
+  }) => {
+    await page.goto("/");
+    await page.getByRole("heading", { name: "A day to remember" }).waitFor();
+    if (workspace === "Studio") await choose(page, "Studio");
+    const before = await order(page);
+    const [a, b, ...rest] = before;
+    const first = (await thumbs(page).nth(0).boundingBox())!;
+    const second = (await thumbs(page).nth(1).boundingBox())!;
+    // The buttons take no room: the gap is as wide as before.
+    const down = workspace === "Studio";
+    const gap = down
+      ? second.y - first.y - first.height
+      : second.x - first.x - first.width;
+    expect(Math.round(gap)).toBe(down ? 15 : 10);
+
+    const plus = page.locator(".spread-gap button");
+    await expect(plus).toHaveCount(before.length - 1);
+    // It is seen only in the gap.
+    await page.mouse.move(first.x + first.width / 2, first.y + 30);
+    await expect(plus.first()).toHaveCSS("opacity", "0");
+    if (down)
+      await page.mouse.move(first.x + first.width / 2, second.y - gap / 2);
+    else await page.mouse.move(second.x - gap / 2, first.y + 30);
+    await expect(plus.first()).toHaveCSS("opacity", "1");
+    await expect(plus.nth(1)).toHaveCSS("opacity", "0");
+    await page.mouse.down();
+    await page.mouse.up();
+
+    const after = await order(page);
+    expect(after).toHaveLength(before.length + 1);
+    expect([after[0], ...after.slice(2)]).toEqual([a, b, ...rest]);
+    await expect(thumbs(page).nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(thumbs(page).nth(1).locator(".photo-frame")).toHaveCount(0);
+    await undo(page).click();
+    expect(await order(page)).toEqual(before);
+
+    // Not one more Tab for each gap, and nothing to add in Preview.
+    await expect(plus.first()).toHaveAttribute("tabindex", "-1");
+    await page.getByRole("button", { name: "Preview", exact: true }).click();
+    await expect(plus).toHaveCount(0);
+  });
