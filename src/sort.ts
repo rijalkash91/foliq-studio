@@ -1,6 +1,6 @@
 import type { Captured } from "./exif.ts";
-import { reframeCrop } from "./model.ts";
-import type { Frame, Project, Rect, Spread } from "./model.ts";
+import { placeFrame } from "./model.ts";
+import type { Project, Rect, Spread } from "./model.ts";
 
 export type SortBy = "captured" | "filename";
 
@@ -81,14 +81,9 @@ export function sortSpreads(
     const { spread, place } = places[i];
     const old = spreads[spread].frames[place];
     if (old === frame) return;
-    const { x, y, width, height } = old;
-    const same =
-      Math.abs((width / height) * (frame.height / frame.width) - 1) < 1e-6;
-    if (!same) reshaped++;
-    const moved: Frame = { ...frame, x, y, width, height };
-    result[spread].frames[place] = same
-      ? moved
-      : { ...moved, crop: reframeCrop(asset, frame, old, project) };
+    const placed = placeFrame(frame, old, asset, project);
+    if (placed.reshaped) reshaped++;
+    result[spread].frames[place] = placed.frame;
   });
   return {
     // Spreads whose photos stay where they are remain the same objects.

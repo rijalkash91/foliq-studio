@@ -6,7 +6,7 @@ Updated: 24 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 has its engine; the app does not use it yet. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -53,6 +53,17 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - After a crash the recovery copy can be newer than the file; the file then catches up shortly after launch.
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
+
+## DEV-006 Smart Layout, part 1: the engine
+
+- `src/smartlayout.ts` is pure and not connected to the app yet. `rankLayouts(spread, project, mode)` returns every possible layout, best first, each with the spread exactly as it would be applied. `arrange` does the same for given places, for example a favourite.
+- Mode `fit` may exchange photos between places; `order` keeps the reading order. Both rank the layouts.
+- The cost is the part of each photo that filling its frame hides, plus 0.5 for a portrait photo in a landscape frame or the reverse, 0.02 for each pair of photos that changes order, and up to 0.25 for giving a photo cropped by hand a frame of another shape. These numbers are at the top of the file and can be tuned.
+- Because orientation comes first, a layout that hides slightly less but turns a photo's frame the wrong way does not win.
+- Places across a protected fold, on an inactive page or outside the spread are refused. All existing layouts stay in the list. The safe zone stays a Preflight warning, since edge-to-edge layouts cross it on purpose.
+- The matching is exact, checked against every permutation for 2 to 6 photos. Ranking 8 photos took about 3 ms (P95) in Node on this Mac; not measured in the app.
+- Photo sizes are already corrected for EXIF rotation at import. Pins come with DEV-007.
+- Part 2: ranked layouts in the picker and the dock, with a choice between Best fit and Keep order. The options must stay stable while the user steps through them.
 
 ## DEV-005 Sort photos within a spread
 

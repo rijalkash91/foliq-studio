@@ -178,6 +178,22 @@ export function reframeCrop(
     ),
   };
 }
+/**
+ * Moves a photo to another place. In a place of the same shape the crop stays
+ * exactly as it is; otherwise zoom and focus are kept as far as they fit.
+ */
+export function placeFrame(
+  frame: Frame,
+  { x, y, width, height }: Rect,
+  asset: Asset,
+  project: Project,
+): { frame: Frame; reshaped: boolean } {
+  const rect = { x, y, width, height };
+  const reshaped =
+    Math.abs((width / height) * (frame.height / frame.width) - 1) >= 1e-6;
+  const crop = reshaped ? reframeCrop(asset, frame, rect, project) : frame.crop;
+  return { frame: { ...frame, ...rect, crop }, reshaped };
+}
 export function relayout(
   spread: Spread,
   project: Project,
