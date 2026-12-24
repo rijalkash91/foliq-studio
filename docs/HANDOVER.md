@@ -62,6 +62,16 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## DEV-014 Swap photos within a spread
+
+- A grip appears on a photo under the pointer and on the selected one. Dragged onto another photo of the spread, the two change places. Dragging the photo itself still moves its crop.
+- `src/swap.ts`: the places stay, frame IDs travel with their photos, and the order in `frames` changes too, like Sort. The crop stays exactly the same in a frame of the same shape; otherwise zoom and focus are kept as far as they fit, and a message says to check the crops.
+- Option (Alt) and an arrow key swap the selected photo with the one beside it. Without a selected photo these keys stay with the system.
+- Escape, the photo's own frame, an empty area and another spread change nothing. A locked spread and Preview show no grip. Moving photos to another spread is DEV-015.
+- The Photo settings panel in Essentials lies over the right page, so during a drag it fades and lets the drop through.
+- The grip prevents the default of `mousedown`. Without that WebKit selected text along the way and the swap did not happen in the Mac app, while every Chrome test passed.
+- Choosing another layout with **Best fit** can move swapped photos again; keeping a manual choice is DEV-007.
+
 ## DEV-006 Smart Layout
 
 - All layouts, the Studio panel and the ↑ ↓ steps list the layouts by how well they suit the photos, best first. **Best fit** may exchange photos; **Keep order** does not. The choice is kept on the device in `foliq-arrangement`, Best fit at first. Sorting switches to Keep order and says so.
@@ -109,7 +119,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 - Focus returns to the workspace it was entered from, with Tab or the button, also after a restart (`foliq-before-focus` in localStorage).
 - Escape, ⌘A and Delete work right after switching workspace. The header, which keeps the focus then, counts as no particular place, like the body.
-- Arrows and Tab act only as plain keys, so ⌘, Ctrl and Option combinations stay with the system. Shift+Tab leaves the canvas normally.
+- Arrows and Tab act only as plain keys, so ⌘, Ctrl and Option combinations stay with the system, except Option and an arrow with a photo selected (DEV-014). Shift+Tab leaves the canvas normally.
 - Help lists the shortcuts; keep `shortcuts` in `App.tsx` equal to the keyboard handler.
 - Kept: arrows also change layout and spread while the library has focus, so a photo can be added and the layout changed without another click.
 - Checked in the Mac app: Delete, undo, Tab to Focus and back to Essentials, and Help. The owner confirmed the return to Studio and Escape right after a switch (build `283289e`).

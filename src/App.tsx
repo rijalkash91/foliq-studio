@@ -26,6 +26,7 @@ import {
   Leaf,
   LockKeyhole,
   Maximize,
+  Move,
   Moon,
   Plus,
   Redo2,
@@ -117,7 +118,8 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
-import { usePhotoDrag } from "./photodrag.tsx";
+import { photoAt, usePhotoDrag } from "./photodrag";
+import { photoBeside, swapPhotos } from "./swap";
 import { arrange, placesKey, rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
 import SortMenu from "./SortMenu.tsx";
@@ -163,6 +165,10 @@ const shortcuts: [string, string][] = [
     "Select several spreads",
   ],
   ["Delete", "Remove the selected photo from the spread"],
+  [
+    mac ? "⌥← ⌥→ ⌥↑ ⌥↓" : "Alt+← → ↑ ↓",
+    "Swap the selected photo with the one beside it",
+  ],
   ["← →", "Previous or next spread"],
   ["↑ ↓", "Previous or next layout"],
   ["Tab", "Focus and back, from the canvas"],
@@ -276,6 +282,7 @@ function AlbumCanvas({
   guides = false,
   onSelect,
   onCrop,
+  onGrip,
   paperSize,
 }: {
   project: Project;
@@ -287,6 +294,8 @@ function AlbumCanvas({
   guides?: boolean;
   onSelect?: (id: string) => void;
   onCrop?: (id: string, crop: Crop) => void;
+  /** The grip of a photo is pressed, to drag it to another place. */
+  onGrip?: (event: PointerEvent, frame: Frame) => void;
   paperSize?: { width: number; height: number };
 }) {
   const drag = useRef<{
@@ -417,6 +426,23 @@ function AlbumCanvas({
               />
             ) : (
               <div className="missing-image">Missing asset</div>
+            )}
+            {interactive && onGrip && spread.frames.length > 1 && (
+              <span
+                className="photo-grip"
+                aria-hidden
+                title={`Drag onto another photo to swap them${mac ? " · ⌥ and an arrow key" : " · Alt and an arrow key"}`}
+                onPointerDown={(e) => {
+                  // The photo itself moves its crop.
+                  e.stopPropagation();
+                  onGrip(e, f);
+                }}
+                // Otherwise WebKit selects text along the way and ends the drag.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onSelect?.(f.id)}
+              >
+                <Move size={15} />
+              </span>
             )}
           </div>
         );
@@ -1072,6 +1098,29 @@ export default function App() {
         removeFrame(frame.id);
         return;
       }
+      const direction = (
+        {
+          ArrowLeft: "left",
+          ArrowRight: "right",
+          ArrowUp: "up",
+          ArrowDown: "down",
+        } as const
+      )[e.key];
+      if (
+        direction &&
+        e.altKey &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.shiftKey &&
+        frame &&
+        (nowhere || target.closest(".canvas-stage"))
+      ) {
+        e.preventDefault();
+        if (e.repeat || !active) return;
+        const other = photoBeside(active.frames, frame.id, direction, project);
+        if (other) swapWith(frame.id, other);
+        return;
+      }
       // The keys below are plain keys; combinations belong to the system.
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -1644,13 +1693,38 @@ export default function App() {
     if (frameId && ids.length === 1) dropAsset(assetId, frameId);
     else addPhotos(ids, spread);
   }
-  const photoDrag = usePhotoDrag((id, { spreadId, frameId }) =>
-    dropOnSpread(
-      id,
-      project.spreads.find((s) => s.id === spreadId) ?? active,
-      frameId,
-    ),
+  const photoDrag = usePhotoDrag(
+    (id, place) =>
+      place &&
+      dropOnSpread(
+        id,
+        project.spreads.find((s) => s.id === place.spreadId) ?? active,
+        place.frameId,
+      ),
   );
+  /** Two photos of the open spread change places, as one step. */
+  function swapWith(id: string, other: string) {
+    if (!active || preview) return;
+    if (active.locked) {
+      notify("This spread is locked. Unlock it to move photos.");
+      return;
+    }
+    const swapped = swapPhotos(active, project, id, other);
+    if (!swapped) return;
+    changeSpread(swapped.spread);
+    notify(
+      `Photos swapped.${
+        swapped.reshaped
+          ? " Check their crops, because the frames have another shape."
+          : ""
+      }`,
+    );
+  }
+  const placedDrag = usePhotoDrag((id, place) => {
+    if (!place?.frameId)
+      notify("Drop a photo on another photo in this spread to swap them.");
+    else swapWith(id, place.frameId);
+  }, photoAt);
   function addPhotos(ids: string[], spread = active) {
     if (!spread || preview) return;
     if (spread.locked) {
@@ -2797,6 +2871,16 @@ export default function App() {
                             setStudioInspectorOpen(true);
                         }}
                         onCrop={updateCrop}
+                        onGrip={(e, f) => {
+                          const asset = project.assets.find(
+                            (a) => a.id === f.assetId,
+                          );
+                          placedDrag.start(e, {
+                            id: f.id,
+                            url: asset && urls[asset.version],
+                            count: 1,
+                          });
+                        }}
                         paperSize={paperFit.size}
                       />
                     ) : (
@@ -3624,6 +3708,7 @@ export default function App() {
         )}
       </main>
       {photoDrag.ghost}
+      {placedDrag.ghost}
       {pageContext && (
         <div
           className="context-backdrop"

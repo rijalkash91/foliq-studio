@@ -4,10 +4,12 @@ import type { PointerEvent } from "react";
 /** Where a photo is dropped: a spread, and a frame when it is over one. */
 export type DropPlace = { spreadId?: string; frameId?: string };
 
+type Target = { element: Element; place: DropPlace };
+
 const distance = 5;
 
 /** The open spread, one of its frames or a spread in the spread panel. */
-function placeAt(x: number, y: number) {
+function placeAt(x: number, y: number): Target | null | undefined {
   const under = document.elementFromPoint(x, y);
   const canvas = under?.closest(".album-canvas.interactive");
   if (canvas) {
@@ -18,12 +20,22 @@ function placeAt(x: number, y: number) {
   return thumb && { element: thumb, place: { spreadId: thumb.dataset.id } };
 }
 
+/** Only a photo of the open spread, for the photos that are already on it. */
+export function photoAt(x: number, y: number): Target | null | undefined {
+  const element = document
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>(".album-canvas.interactive .photo-frame");
+  return element && { element, place: { frameId: element.dataset.id } };
+}
+
 /**
- * Drags photos of the library with the pointer. The drag and drop of the system
+ * Drags photos of the library or the spread with the pointer. The drag and drop of the system
  * is not used: the web view of the Mac app keeps its drops for files.
  */
 export function usePhotoDrag(
-  onDrop: (assetId: string, place: DropPlace) => void,
+  /** Without a place when the photo is dropped where it cannot go. */
+  onDrop: (id: string, place?: DropPlace) => void,
+  find = placeAt,
 ) {
   const [ghost, setGhost] = useState<{
     x: number;
@@ -47,7 +59,7 @@ export function usePhotoDrag(
     const from = { x: event.clientX, y: event.clientY };
     let dragging = false,
       cancelled = false;
-    let target: ReturnType<typeof placeAt>;
+    let target: Target | null | undefined;
     const aim = (next: typeof target) => {
       if (target?.element === next?.element) return;
       target?.element.classList.remove("drop-target");
@@ -78,11 +90,13 @@ export function usePhotoDrag(
       dragging = true;
       document.body.classList.add("dragging-photo");
       setGhost({ x: e.clientX, y: e.clientY, ...photo });
-      aim(placeAt(e.clientX, e.clientY));
+      const next = find(e.clientX, e.clientY);
+      // Its own frame is no target for a photo of the spread.
+      aim(next?.place.frameId === photo.id ? undefined : next);
     };
     const up = (e: globalThis.PointerEvent) => {
-      const place =
-        dragging && !cancelled && placeAt(e.clientX, e.clientY)?.place;
+      const dropped = dragging && !cancelled;
+      const place = dropped ? find(e.clientX, e.clientY)?.place : undefined;
       if (dragging) {
         // The click that ends a drag selects nothing.
         const ignore = (click: MouseEvent) => {
@@ -93,7 +107,7 @@ export function usePhotoDrag(
         setTimeout(() => window.removeEventListener("click", ignore, true));
       }
       end();
-      if (place) drop.current(photo.id, place);
+      if (dropped) drop.current(photo.id, place);
     };
     const key = (e: KeyboardEvent) => {
       if (!dragging) return;

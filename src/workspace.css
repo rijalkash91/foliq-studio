@@ -1001,6 +1001,41 @@ select:focus-visible {
   user-select: none;
   -webkit-user-select: none;
 }
+/* It lies over the right page, where a photo can be dropped. */
+.dragging-photo .app .inspector.contextual {
+  opacity: 0.12;
+  pointer-events: none;
+}
+.photo-grip {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  color: #fff;
+  background: #12241bd9;
+  border: 1px solid #ffffff66;
+  border-radius: 7px;
+  cursor: move;
+  user-select: none;
+  -webkit-user-select: none;
+  opacity: 0;
+  touch-action: none;
+}
+.photo-frame:hover .photo-grip,
+.photo-frame:focus-visible .photo-grip,
+.photo-frame.selected .photo-grip {
+  opacity: 1;
+}
+.photo-grip:hover {
+  color: #193f2b;
+  background: #c4f962;
+}
+.dragging-photo .photo-frame .photo-grip {
+  opacity: 0;
+}
 .drag-ghost {
   position: fixed;
   z-index: 90;
