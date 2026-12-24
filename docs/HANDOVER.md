@@ -62,6 +62,13 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## DEV-007 Keep manual choices
+
+- `Frame.pinned` (optional, only `true`) marks a photo that was placed by hand: both photos of a swap, and a library photo dropped on a frame, with or without Control. It is part of the project file. The schema version stays 1: older builds accept and keep the field, and ignore it.
+- With **Best fit**, a pinned photo keeps its place in the reading order in every layout; the others may still change places around it. The frames of the **Photo ratio** layouts take the shape of the photo in that place, so an upright photo that was put in a wide frame is no longer cropped in them. **Keep order** moves nothing anyway.
+- Pinned photos show a pin. **Keep in this place** in Photo settings changes it for one photo; the layouts dialog and the Studio panel let all photos of the spread move again. This moves nothing by itself, only the next layout does.
+- A sort that changes the spread, moving the photo to another spread, and a change of the page type that redistributes photos let them go. Removing other photos does not.
+
 ## Layouts in the shape of the photos, and a warning for photos that do not suit a frame
 
 Asked for by the owner on 24 December 2026, who then confirmed it in the Mac app (build `ce4ac0e`), together with DEV-015 and the new layout after removing a photo.
@@ -72,7 +79,6 @@ Asked for by the owner on 24 December 2026, who then confirmed it in the Mac app
 - **Layout ›** first goes to the best layout when the spread was not gone through yet, and then onwards.
 - `suitsFrame`: a photo does not suit a frame of the other orientation, or one that hides more than 35 % of it, unless the photo there now fits no better. Dropping a library photo on such a frame, or swapping two photos when either would not suit, is shown in red and refused. With **Control** held the drop goes through; it can be pressed before or during the drag, and the menu that Control-click asks for is suppressed.
 - Not checked: adding a photo to a spread or moving it to another one, because these lay the spread out again, and swapping with Option and an arrow key.
-- A frame that was overridden is not protected: another layout with **Best fit** may move the photo again (DEV-007).
 
 ## DEV-015 Move a photo to another spread
 

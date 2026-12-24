@@ -187,3 +187,79 @@ test("swapping an upright and a wide photo is refused in red, unless Control is 
   await page.mouse.up();
   await expect(page.locator(".toast")).toContainText("Photos swapped");
 });
+
+/** The frame IDs in reading order. */
+const reading = (spread: any) =>
+  [...spread.frames]
+    .sort(
+      (a, b) =>
+        Number(a.x + a.width / 2 >= 0.5) - Number(b.x + b.width / 2 >= 0.5) ||
+        (Math.abs(a.y - b.y) > 0.02 ? a.y - b.y : a.x - b.x),
+    )
+    .map((f) => f.id);
+
+test("a photo placed by hand keeps its place in other layouts, after reopening too, until it is let go", async ({
+  page,
+}) => {
+  const target = of(wide[0]);
+  await page.mouse.move(
+    ...(await centre(page, `.asset-tile:has-text("${tall[1].filename}")`)),
+  );
+  await page.mouse.down();
+  await page.mouse.move(...(await centre(page, frame(target.id))), {
+    steps: 5,
+  });
+  await page.keyboard.down("Control");
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  const pin = page.locator(`${frame(target.id)} .photo-pin`);
+  await expect(pin).toBeVisible();
+  await expect(page.locator(".photo-pin")).toHaveCount(1);
+  const placed = (await stored(page)).spreads.at(-1);
+  const place = reading(placed).indexOf(target.id);
+  const stays = async (times: number) => {
+    for (let i = 0; i < times; i++) {
+      await step(page).click();
+      const s = (await stored(page)).spreads.at(-1);
+      expect(reading(s).indexOf(target.id)).toBe(place);
+    }
+  };
+  await stays(4);
+  await page.reload();
+  await page.locator(".spread-thumb").last().click();
+  await expect(pin).toBeVisible();
+  await stays(4);
+
+  // The layout dialog says so, and lets it go in one step.
+  await page.getByRole("button", { name: "All layouts", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("1 photo stays in the place");
+  const before = await stored(page);
+  await dialog.getByRole("button", { name: "Let it move" }).click();
+  await expect(dialog.locator(".pinned-note")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".photo-pin")).toHaveCount(0);
+  const after = await stored(page);
+  expect(after.revision).toBe(before.revision + 1);
+  const places = (s: any) =>
+    s.frames.map(({ id, x, y, width, height, crop }: any) => [
+      id,
+      [x, y, width, height],
+      crop,
+    ]);
+  expect(places(after.spreads.at(-1))).toEqual(places(before.spreads.at(-1)));
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(pin).toBeVisible();
+
+  // The same for one photo, with the keyboard.
+  await page.locator(frame(target.id)).click();
+  const keep = page.getByLabel("Keep in this place");
+  await expect(keep).toBeChecked();
+  await keep.press("Space");
+  await expect(page.locator(".photo-pin")).toHaveCount(0);
+  await keep.press("Space");
+  await expect(pin).toBeVisible();
+  await expect(page.locator(frame(target.id))).toHaveAccessibleName(
+    /kept in this place/,
+  );
+});

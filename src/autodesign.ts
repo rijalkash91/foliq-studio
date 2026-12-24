@@ -1,4 +1,4 @@
-import { makeSpread, relayout, uid } from "./model.ts";
+import { makeSpread, pinFrame, relayout, uid } from "./model.ts";
 import type { Asset, Project, Spread } from "./model.ts";
 import { rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
@@ -183,7 +183,8 @@ export function planPageChange(
 
   const bases = new Map<Spread, Spread>();
   const design = (spread: Spread, frames: Spread["frames"]) => {
-    const base = relayout({ ...spread, frames }, project, 0);
+    const free = frames.map((f) => pinFrame(f, false));
+    const base = relayout({ ...spread, frames: free }, project, 0);
     const best = rankLayouts(base, project, mode)[0]?.spread ?? base;
     bases.set(best, base);
     return best;

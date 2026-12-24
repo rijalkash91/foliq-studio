@@ -1,4 +1,4 @@
-import { relayout } from "./model.ts";
+import { pinFrame, relayout } from "./model.ts";
 import type { Frame, Project, Spread } from "./model.ts";
 import { rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
@@ -61,7 +61,7 @@ export function movePhoto(
   const frame = source.frames.find((f) => f.id === frameId)!;
   // Below the others on the right page, so it is last in the reading order. This
   // place is only for ranking the layouts; no spread ever shows it.
-  const last: Frame = { ...frame, x: 0.5, y: 2 };
+  const last: Frame = { ...pinFrame(frame, false), x: 0.5, y: 2 };
 
   const left = removePhoto(source, project, frameId, mode)!;
   const filled = design(target, [...target.frames, last], project, mode);

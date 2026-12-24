@@ -5,8 +5,8 @@ import { firstRatioLayout, photoOrders, ratioLayouts } from "./ratiolayout.ts";
 import { readingOrder } from "./sort.ts";
 
 /**
- * "fit" may exchange photos between places for less cropping. "order" keeps the
- * photos in their reading order.
+ * "fit" may exchange photos between places for less cropping, except pinned ones.
+ * "order" keeps the photos in their reading order.
  */
 export type Arrangement = "fit" | "order";
 export type LayoutOption = {
@@ -136,7 +136,12 @@ export function arrange(
   );
   const chosen =
     settled ??
-    (mode === "order" ? photos.map((_, i) => i) : bestAssignment(pairs));
+    (mode === "order"
+      ? photos.map((_, i) => i)
+      : bestAssignment(
+          pairs,
+          photos.map(({ frame }) => !!frame.pinned),
+        ));
 
   const frames = [...spread.frames];
   let cost = 0,
@@ -166,10 +171,13 @@ export function arrange(
 }
 
 /**
- * The photo for each place with the lowest total cost. Tries every combination
+ * The photo for each place with the lowest total cost. Pinned ones stay. Tries every combination
  * by way of the sets of photos already placed: 2^n steps, not n!.
  */
-function bestAssignment(pairs: { cost: number }[][]): number[] {
+function bestAssignment(
+  pairs: { cost: number }[][],
+  pinned: boolean[],
+): number[] {
   const n = pairs.length,
     all = (1 << n) - 1;
   const best = new Float64Array(all + 1).fill(Infinity),
@@ -184,6 +192,7 @@ function bestAssignment(pairs: { cost: number }[][]): number[] {
         later++;
         continue;
       }
+      if (photo !== slot && (pinned[photo] || pinned[slot])) continue;
       const next = placed | (1 << photo);
       const cost = best[placed] + pairs[photo][slot].cost + later * orderCost;
       if (cost < best[next] - 1e-12) {
@@ -207,14 +216,16 @@ function ratioOptions(
   project: Project,
   mode: Arrangement,
 ): LayoutOption[] {
-  const ratios = readingOrder(spread.frames).flatMap((i) => {
+  const reading = readingOrder(spread.frames);
+  const pinned = reading.map((i) => !!spread.frames[i].pinned);
+  const ratios = reading.flatMap((i) => {
     const id = spread.frames[i].assetId;
     const asset = project.assets.find((a) => a.id === id);
     return asset ? [asset.width / asset.height] : [];
   });
   if (!ratios.length || ratios.length !== spread.frames.length) return [];
   const orders =
-    mode === "order" ? [ratios.map((_, i) => i)] : photoOrders(ratios);
+    mode === "order" ? [ratios.map((_, i) => i)] : photoOrders(ratios, pinned);
   return orders.flatMap((order) =>
     ratioLayouts(
       order.map((i) => ratios[i]),

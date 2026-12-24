@@ -187,10 +187,21 @@ const byCost = (a: RatioLayout, b: RatioLayout) =>
 /**
  * Other orders of the photos worth trying: every way to mix upright, square and
  * wide photos for up to five photos, otherwise only sorted by shape. Photos of
- * the same kind never change their order among themselves.
+ * the same kind never change their order among themselves, and pinned ones keep
+ * their place.
  */
-export function photoOrders(ratios: number[]): number[][] {
-  const all = ratios.map((_, i) => i);
+export function photoOrders(
+  ratios: number[],
+  pinned: boolean[] = [],
+): number[][] {
+  const all = ratios.map((_, i) => i).filter((i) => !pinned[i]);
+  return ordersOf(all, ratios).map((order) => {
+    const free = [...order];
+    return ratios.map((_, i) => (pinned[i] ? i : free.shift()!));
+  });
+}
+
+function ordersOf(all: number[], ratios: number[]): number[][] {
   const kind = (i: number) => (ratios[i] < 0.9 ? 0 : ratios[i] > 1.1 ? 2 : 1);
   const kinds = [0, 1, 2].map((k) => all.filter((i) => kind(i) === k));
   if (kinds.filter((k) => k.length).length < 2) return [all];

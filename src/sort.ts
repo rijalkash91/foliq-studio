@@ -1,5 +1,5 @@
 import type { Captured } from "./exif.ts";
-import { placeFrame } from "./model.ts";
+import { pinFrame, placeFrame } from "./model.ts";
 import type { Project, Rect, Spread } from "./model.ts";
 
 export type SortBy = "captured" | "filename";
@@ -40,7 +40,8 @@ export function readingOrder(rects: Rect[]): number[] {
  * Puts the photos of the given spreads in order as one story, so a photo can
  * move to another of these spreads. The places stay; each photo takes its zoom
  * and focus along. Photos without a capture time come last, and equal ones keep
- * the order of the library, also when reversed.
+ * the order of the library, also when reversed. On a spread that changes, places
+ * chosen by hand are given up.
  */
 export function sortSpreads(
   spreads: Spread[],
@@ -88,7 +89,9 @@ export function sortSpreads(
   return {
     // Spreads whose photos stay where they are remain the same objects.
     spreads: result.map((s, i) =>
-      s.frames.some((f, n) => f !== spreads[i].frames[n]) ? s : spreads[i],
+      s.frames.some((f, n) => f !== spreads[i].frames[n])
+        ? { ...s, frames: s.frames.map((f) => pinFrame(f, false)) }
+        : spreads[i],
     ),
     changed: sorted.some((item, i) => item !== items[i]),
     reshaped,

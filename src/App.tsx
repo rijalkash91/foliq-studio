@@ -25,6 +25,7 @@ import {
   LayoutTemplate,
   Leaf,
   LockKeyhole,
+  Pin,
   Maximize,
   Move,
   Moon,
@@ -64,6 +65,7 @@ import {
   clamp,
   effectivePpi,
   fitCrop,
+  pinFrame,
   makeSpread,
   changeSide,
   preflight,
@@ -403,7 +405,11 @@ function AlbumCanvas({
             }}
             tabIndex={interactive ? 0 : undefined}
             role={interactive ? "button" : undefined}
-            aria-label={a ? `Select ${a.filename}` : "Missing image"}
+            aria-label={
+              a
+                ? `Select ${a.filename}${f.pinned ? ", kept in this place" : ""}`
+                : "Missing image"
+            }
             onKeyDown={(e) => {
               if (interactive && (e.key === "Enter" || e.key === " ")) {
                 e.preventDefault();
@@ -427,6 +433,15 @@ function AlbumCanvas({
               />
             ) : (
               <div className="missing-image">Missing asset</div>
+            )}
+            {interactive && f.pinned && (
+              <span
+                className="photo-pin"
+                aria-hidden
+                title="Kept in this place when you choose another layout. Change this in Photo settings."
+              >
+                <Pin size={12} />
+              </span>
             )}
             {interactive &&
               onGrip &&
@@ -1701,7 +1716,7 @@ export default function App() {
         ...active,
         frames: active.frames.map((f) =>
           f.id === frameId
-            ? { ...f, assetId, crop: fitCrop(a, f, project) }
+            ? pinFrame({ ...f, assetId, crop: fitCrop(a, f, project) }, true)
             : f,
         ),
       });
@@ -1745,6 +1760,17 @@ export default function App() {
       return { ...target, misfit };
     },
   );
+  const pinnedCount = active?.frames.filter((f) => f.pinned).length ?? 0;
+  /** Keeps photos of the open spread in their place, or lets them move again. */
+  function setPinned(pinned: boolean, id?: string) {
+    if (!active || active.locked || preview) return;
+    changeSpread({
+      ...active,
+      frames: active.frames.map((f) =>
+        !id || f.id === id ? pinFrame(f, pinned) : f,
+      ),
+    });
+  }
   /** Two photos of the open spread change places, as one step. */
   function swapWith(id: string, other: string) {
     if (!active || preview) return;
@@ -1760,7 +1786,7 @@ export default function App() {
         swapped.reshaped
           ? " Check their crops, because the frames have another shape."
           : ""
-      }`,
+      } Other layouts keep them in this order.`,
     );
   }
   const spreadNumber = (id: string) =>
@@ -2246,6 +2272,20 @@ export default function App() {
         </button>
       ))}
     </div>
+  );
+  const pinnedNote = !!pinnedCount && arrangement === "fit" && (
+    <p className="pinned-note">
+      <Pin size={12} />
+      {pinnedCount} photo{pinnedCount > 1 ? "s stay" : " stays"} in the place
+      you chose.
+      <button
+        className="text-button"
+        disabled={!active || active.locked || preview}
+        onClick={() => setPinned(false)}
+      >
+        Let {pinnedCount > 1 ? "them" : "it"} move
+      </button>
+    </p>
   );
   const favouriteKeys = new Set(savedTemplates.map((t) => placesKey(t.rects)));
   const favourite = favouriteKeys.has(activeGeometry);
@@ -3145,6 +3185,26 @@ export default function App() {
                         <RotateCcw size={14} /> Reset crop
                       </button>
                     </div>
+                    {active.frames.length > 1 && (
+                      <div className="inspector-section">
+                        <label className="pin-option">
+                          <input
+                            type="checkbox"
+                            checked={!!frame.pinned}
+                            disabled={active.locked}
+                            onChange={(e) =>
+                              setPinned(e.target.checked, frame.id)
+                            }
+                          />
+                          Keep in this place
+                        </label>
+                        <p className="helper">
+                          Other layouts then keep this photo’s place in the
+                          order. Photos you swap or drop on a frame are kept
+                          automatically.
+                        </p>
+                      </div>
+                    )}
                     {project.spreads.length > 1 && (
                       <div className="inspector-section">
                         <label className="field-label">
@@ -3231,6 +3291,7 @@ export default function App() {
                             Layouts <small>{layoutOptions.length}</small>
                           </h3>
                           {arrangementSwitch}
+                          {pinnedNote}
                           <div className="quick-layouts">
                             {quickLayouts.map((item) => (
                               <button
@@ -4104,6 +4165,7 @@ export default function App() {
                   ))}
                 </div>
               </div>
+              {pinnedNote}
               {layoutFilter === "bleed" && (
                 <p className="bleed-layout-note">
                   Photos reach the outside trim edges.{" "}

@@ -1034,6 +1034,29 @@ select:focus-visible {
   opacity: 0;
   touch-action: none;
 }
+.photo-pin {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: #193f2b;
+  background: #c4f962;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.pin-option,
+.pinned-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}
+.pinned-note {
+  margin: 10px 0;
+}
 .photo-frame:hover .photo-grip,
 .photo-frame:focus-visible .photo-grip,
 .photo-frame.selected .photo-grip {

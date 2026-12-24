@@ -5,10 +5,14 @@ import {
   fitCrop,
   layoutRects,
   makeSpread,
+  pinFrame,
   validateProject,
   zoomCrop,
 } from "../src/model.ts";
 import type { Asset, Spread } from "../src/model.ts";
+import { movePhoto } from "../src/move.ts";
+import { rankLayouts } from "../src/smartlayout.ts";
+import { readingOrder, sortSpreads } from "../src/sort.ts";
 import { photoBeside, swapPhotos } from "../src/swap.ts";
 
 const asset = (id: string, width: number, height: number): Asset => ({
@@ -146,4 +150,69 @@ test("the photo beside is found in every direction, and in every layout", () => 
           }
         assert.equal(seen.size, count, `${count} ${fold} ${layout}`);
       }
+});
+
+test("swapped photos stay where they were put in every layout, until they are let go", () => {
+  const make = (n: number) => {
+    const shapes = [
+      [6000, 4000],
+      [4000, 6000],
+      [6000, 4000],
+      [4000, 6000],
+      [5000, 5000],
+      [6000, 4000],
+      [4000, 6000],
+    ];
+    const assets = shapes.slice(0, n).map(([w, h], i) => asset(`p${i}`, w, h));
+    const p = { ...blankProject(), assets };
+    return { p, spread: makeSpread(assets, p, "Spread") };
+  };
+  const read = (s: Spread) => readingOrder(s.frames).map((i) => s.frames[i]);
+  for (const n of [2, 3, 4, 5, 7]) {
+    const { p, spread } = make(n);
+    const [first, second] = read(spread);
+    const done = swapPhotos(spread, p, first.id, second.id)!.spread;
+    const chosen = read(done);
+    assert.deepEqual(
+      chosen.map((f) => !!f.pinned),
+      chosen.map((_, i) => i < 2),
+    );
+    validateProject({ ...p, spreads: [done] });
+    const options = rankLayouts(done, p, "fit");
+    assert.ok(options.length > 5);
+    for (const { spread: s } of options) {
+      const now = read(s);
+      assert.deepEqual([now[0].id, now[1].id], [second.id, first.id]);
+      assert.ok(now[0].pinned && now[1].pinned);
+    }
+    assert.ok(options[0].cropLoss < 1e-9);
+    const free = {
+      ...done,
+      frames: done.frames.map((f) => pinFrame(f, false)),
+    };
+    assert.ok(free.frames.every((f) => !("pinned" in f)));
+    const orders = rankLayouts(free, p, "fit").map((o) =>
+      read(o.spread)
+        .map((f) => f.id)
+        .join(),
+    );
+    assert.ok(new Set(orders).size > 1, `${n} photos may move again`);
+  }
+});
+
+test("a sort and a move to another spread let photos go, and only true is a valid pin", () => {
+  const { p, spread } = album();
+  const [a, b] = spread.frames;
+  const done = swapPhotos(spread, p, a.id, b.id)!.spread;
+  const other = { ...makeSpread([p.assets[2]], p, "Other") };
+  const both = { ...p, spreads: [done, other] };
+  const moved = movePhoto(both, a.id, other.id, "fit")!.spreads;
+  assert.ok(!moved[1].frames.find((f) => f.id === a.id)!.pinned);
+  assert.ok(moved[0].frames.find((f) => f.id === b.id)!.pinned);
+  const sorted = sortSpreads([done], p, "filename", false);
+  assert.ok(sorted.changed);
+  assert.ok(sorted.spreads[0].frames.every((f) => !f.pinned));
+  const wrong = structuredClone(both) as any;
+  wrong.spreads[0].frames[0].pinned = "yes";
+  assert.throws(() => validateProject(wrong));
 });

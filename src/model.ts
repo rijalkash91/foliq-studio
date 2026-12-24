@@ -16,7 +16,13 @@ export type Asset = {
   source?: string;
   review: boolean;
 };
-export type Frame = Rect & { id: string; assetId: string; crop: Crop };
+export type Frame = Rect & {
+  id: string;
+  assetId: string;
+  crop: Crop;
+  /** Put here by hand: other layouts keep its place in the reading order. */
+  pinned?: true;
+};
 export type Spread = {
   id: string;
   title: string;
@@ -195,6 +201,12 @@ export function placeFrame(
     Math.abs((width / height) * (frame.height / frame.width) - 1) >= 1e-6;
   const crop = reshaped ? reframeCrop(asset, frame, rect, project) : frame.crop;
   return { frame: { ...frame, ...rect, crop }, reshaped };
+}
+/** With or without a place of its own; see `Frame.pinned`. */
+export function pinFrame(frame: Frame, pinned: boolean): Frame {
+  if (!!frame.pinned === pinned) return frame;
+  const { pinned: _, ...rest } = frame;
+  return pinned ? { ...rest, pinned } : rest;
 }
 export function relayout(
   spread: Spread,
@@ -592,7 +604,8 @@ export function validateProject(value: unknown): Project {
         !num(f.height, 0.001, 1) ||
         Number(f.x) + Number(f.width) > 1.00001 ||
         Number(f.y) + Number(f.height) > 1.00001 ||
-        !record(f.crop)
+        !record(f.crop) ||
+        (f.pinned !== undefined && f.pinned !== true)
       )
         return fail();
       const c = f.crop;

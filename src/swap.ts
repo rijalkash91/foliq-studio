@@ -1,11 +1,11 @@
-import { placeFrame } from "./model.ts";
+import { pinFrame, placeFrame } from "./model.ts";
 import type { Frame, Project, Spread } from "./model.ts";
 
 export type Direction = "left" | "right" | "up" | "down";
 
 /**
  * Two photos of a spread change places. The places stay as they are; each photo
- * keeps its frame ID and takes its zoom and focus along. Returns nothing when
+ * keeps its frame ID and takes its zoom and focus along, and is pinned there. Returns nothing when
  * there is nothing to swap.
  */
 export function swapPhotos(
@@ -21,10 +21,10 @@ export function swapPhotos(
   const move = (frame: Frame, to: Frame): Frame => {
     const asset = project.assets.find((item) => item.id === frame.assetId);
     const { x, y, width, height } = to;
-    if (!asset) return { ...frame, x, y, width, height };
+    if (!asset) return pinFrame({ ...frame, x, y, width, height }, true);
     const placed = placeFrame(frame, to, asset, project);
     if (placed.reshaped) reshaped++;
-    return placed.frame;
+    return pinFrame(placed.frame, true);
   };
   const frames = [...spread.frames];
   frames[i] = move(spread.frames[j], spread.frames[i]);
