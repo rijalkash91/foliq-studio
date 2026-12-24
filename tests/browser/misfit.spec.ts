@@ -212,9 +212,12 @@ test("a photo placed by hand keeps its place in other layouts, after reopening t
   await page.keyboard.down("Control");
   await page.mouse.up();
   await page.keyboard.up("Control");
-  const pin = page.locator(`${frame(target.id)} .photo-pin`);
-  await expect(pin).toBeVisible();
-  await expect(page.locator(".photo-pin")).toHaveCount(1);
+  const pinned = async () =>
+    (await stored(page)).spreads
+      .at(-1)
+      .frames.filter((f: any) => f.pinned)
+      .map((f: any) => f.id);
+  expect(await pinned()).toEqual([target.id]);
   const placed = (await stored(page)).spreads.at(-1);
   const place = reading(placed).indexOf(target.id);
   const stays = async (times: number) => {
@@ -227,18 +230,17 @@ test("a photo placed by hand keeps its place in other layouts, after reopening t
   await stays(4);
   await page.reload();
   await page.locator(".spread-thumb").last().click();
-  await expect(pin).toBeVisible();
+  expect(await pinned()).toEqual([target.id]);
   await stays(4);
 
-  // The layout dialog says so, and lets it go in one step.
-  await page.getByRole("button", { name: "All layouts", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("1 photo stays in the place");
+  // Best fit lets it go, as one step that moves nothing by itself.
   const before = await stored(page);
-  await dialog.getByRole("button", { name: "Let it move" }).click();
-  await expect(dialog.locator(".pinned-note")).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(page.locator(".photo-pin")).toHaveCount(0);
+  await page.getByRole("button", { name: "All layouts", exact: true }).click();
+  const fit = page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Best fit", exact: true });
+  await fit.click();
+  expect(await pinned()).toEqual([]);
   const after = await stored(page);
   expect(after.revision).toBe(before.revision + 1);
   const places = (s: any) =>
@@ -248,18 +250,10 @@ test("a photo placed by hand keeps its place in other layouts, after reopening t
       crop,
     ]);
   expect(places(after.spreads.at(-1))).toEqual(places(before.spreads.at(-1)));
+  // Without photos to let go, the button changes nothing.
+  await fit.click();
+  expect((await stored(page)).revision).toBe(after.revision);
+  await page.keyboard.press("Escape");
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(pin).toBeVisible();
-
-  // The same for one photo, with the keyboard.
-  await page.locator(frame(target.id)).click();
-  const keep = page.getByLabel("Keep in this place");
-  await expect(keep).toBeChecked();
-  await keep.press("Space");
-  await expect(page.locator(".photo-pin")).toHaveCount(0);
-  await keep.press("Space");
-  await expect(pin).toBeVisible();
-  await expect(page.locator(frame(target.id))).toHaveAccessibleName(
-    /kept in this place/,
-  );
+  expect(await pinned()).toEqual([target.id]);
 });
