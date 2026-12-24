@@ -703,3 +703,46 @@ test("an empty opening page takes one photo, and three once it is a full spread"
   await design();
   await expect(first.locator(".photo-frame")).toHaveCount(3);
 });
+
+test("changing a full spread to an opening page keeps its first photo, with exact undo", async ({
+  page,
+}) => {
+  const first = page.locator(".spread-thumb").first();
+  const undo = page.getByRole("button", { name: "Undo · ⌘Z" });
+  const choose = async (name: RegExp) => {
+    await first.click({ button: "right" });
+    await page.getByRole("menuitem", { name }).click();
+  };
+  await first.click();
+  await choose(/^Full spread/);
+  await page.locator(".asset-tile").nth(1).click();
+  await page.locator(".asset-tile").nth(2).click();
+  await page.getByRole("button", { name: /Add to spread/ }).click();
+  await expect(first.locator(".photo-frame")).toHaveCount(3);
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  const before = (await snapshot(page)).project;
+
+  await choose(/^Opening/);
+  await expect(first.locator(".photo-frame")).toHaveCount(1);
+  await expect(page.locator(".toast")).toContainText(
+    "First photo kept. 2 other photos taken off this page",
+  );
+  await expect(page.locator(".asset-tile")).toHaveCount(before.assets.length);
+  await undo.click();
+  await expect(first.locator(".photo-frame")).toHaveCount(3);
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  expect((await snapshot(page)).project.spreads).toEqual(before.spreads);
+
+  // The inspector does the same, and choosing the same type changes nothing.
+  await page
+    .getByRole("button", { name: "Open inspector", exact: true })
+    .click();
+  await page.getByLabel("Page type").last().selectOption("opening");
+  await expect(first.locator(".photo-frame")).toHaveCount(1);
+  const revision = async () => (await snapshot(page)).project.revision;
+  await page.waitForTimeout(900);
+  const saved = await revision();
+  await choose(/^Opening/);
+  await page.waitForTimeout(900);
+  expect(await revision()).toBe(saved);
+});

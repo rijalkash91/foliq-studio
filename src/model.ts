@@ -203,6 +203,21 @@ export function relayout(
     }),
   };
 }
+/**
+ * A full spread that becomes an opening or closing page keeps only its first
+ * photo. Photos added to such a page later are kept.
+ */
+export function changeSide(
+  spread: Spread,
+  side: Spread["side"],
+  project: Project,
+): Spread {
+  const frames =
+    spread.side === "spread" && side !== "spread"
+      ? spread.frames.slice(0, 1)
+      : spread.frames;
+  return relayout({ ...spread, side, frames }, project, spread.layout);
+}
 export function makeSpread(
   assets: Asset[],
   project: Project,

@@ -63,6 +63,7 @@ import {
   effectivePpi,
   fitCrop,
   makeSpread,
+  changeSide,
   preflight,
   redo,
   relayout,
@@ -1794,15 +1795,20 @@ export default function App() {
       y: Math.min(y, window.innerHeight - 170),
     });
   }
-  function setPageSide(side: Spread["side"]) {
-    const spread = project.spreads.find((s) => s.id === pageContext?.id);
-    if (spread && !spread.locked && !preview)
-      change({
-        ...project,
-        spreads: project.spreads.map((s) =>
-          s.id === spread.id ? relayout({ ...s, side }, project, s.layout) : s,
-        ),
-      });
+  function setPageSide(id: string | undefined, side: Spread["side"]) {
+    const spread = project.spreads.find((s) => s.id === id);
+    if (!spread || spread.locked || preview || spread.side === side) return;
+    const next = changeSide(spread, side, project);
+    changeSpread(next);
+    if (!next.frames.some((f) => f.id === selectedFrame)) setSelectedFrame("");
+    const removed = spread.frames.length - next.frames.length;
+    if (removed)
+      notify(
+        `First photo kept. ${removed} other photo${removed > 1 ? "s" : ""} taken off this page, still in the library. Undo brings ${removed > 1 ? "them" : "it"} back.`,
+      );
+  }
+  function choosePageSide(side: Spread["side"]) {
+    setPageSide(pageContext?.id, side);
     setPageContext(null);
   }
   useEffect(() => {
@@ -2660,19 +2666,12 @@ export default function App() {
                         <select
                           value={active?.side || "spread"}
                           disabled={!active || active.locked}
-                          onChange={(e) => {
-                            if (active)
-                              changeSpread(
-                                relayout(
-                                  {
-                                    ...active,
-                                    side: e.target.value as Spread["side"],
-                                  },
-                                  project,
-                                  active.layout,
-                                ),
-                              );
-                          }}
+                          onChange={(e) =>
+                            setPageSide(
+                              active?.id,
+                              e.target.value as Spread["side"],
+                            )
+                          }
                         >
                           <option value="spread">Full spread</option>
                           <option value="opening">Opening · right page</option>
@@ -3224,7 +3223,7 @@ export default function App() {
                 preview ||
                 project.spreads.find((s) => s.id === pageContext.id)?.locked
               }
-              onClick={() => setPageSide("spread")}
+              onClick={() => choosePageSide("spread")}
             >
               Full spread
             </button>
@@ -3232,7 +3231,7 @@ export default function App() {
               <button
                 role="menuitem"
                 disabled={preview || project.spreads[0].locked}
-                onClick={() => setPageSide("opening")}
+                onClick={() => choosePageSide("opening")}
               >
                 Opening · right page
               </button>
@@ -3241,7 +3240,7 @@ export default function App() {
               <button
                 role="menuitem"
                 disabled={preview || project.spreads.at(-1)!.locked}
-                onClick={() => setPageSide("closing")}
+                onClick={() => choosePageSide("closing")}
               >
                 Closing · left page
               </button>

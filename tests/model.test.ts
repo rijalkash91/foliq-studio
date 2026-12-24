@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   blankProject,
+  changeSide,
   effectivePpi,
   fitCrop,
   layoutRects,
@@ -179,4 +180,29 @@ test("edge-to-edge candidates fill the active page and respect the protected gut
   p.spreads = [relayout(p.spreads[0], p, fullBleedLayout)];
   assert.deepEqual(validateProject(p), p);
   assert.ok(!preflight(p).some((f) => f.level === "error"));
+});
+test("a full spread keeps only its first photo as an opening or closing page", () => {
+  const p = fixture();
+  const spread = p.spreads[0];
+  const before = structuredClone(spread);
+  for (const side of ["opening", "closing"] as const) {
+    const page = changeSide(spread, side, p);
+    assert.equal(page.side, side);
+    assert.deepEqual(
+      page.frames.map((f) => f.id),
+      [spread.frames[0].id],
+    );
+    const [f] = page.frames;
+    assert.ok(side === "opening" ? f.x >= 0.5 : f.x + f.width <= 0.5);
+    // Photos added to the page later survive another change.
+    const several = { ...spread, side };
+    const other = side === "opening" ? "closing" : "opening";
+    assert.equal(changeSide(several, other, p).frames.length, 3);
+    assert.equal(changeSide(several, "spread", p).frames.length, 3);
+  }
+  assert.equal(
+    changeSide({ ...spread, frames: [] }, "opening", p).frames.length,
+    0,
+  );
+  assert.deepEqual(spread, before);
 });
