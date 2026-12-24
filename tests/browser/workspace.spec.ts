@@ -502,12 +502,8 @@ test("Escape, Select All and Delete work right after switching workspace, and ke
 
   const before = await snapshot(page);
   await page.locator(".canvas-stage").focus();
-  // Option and an arrow alone swap the selected photo; see swap.spec.ts.
-  for (const key of [
-    "Alt+Shift+ArrowDown",
-    "Control+ArrowDown",
-    "Control+Alt+ArrowRight",
-  ])
+  // Option and an arrow swap or move the photo; see swap and arrange.spec.ts.
+  for (const key of ["Control+ArrowDown", "Control+Alt+ArrowRight"])
     await page.keyboard.press(key);
   await expect(page.locator(".spread-navigation")).toContainText("Spread 02");
   await page.waitForTimeout(900);

@@ -2524,3 +2524,106 @@ select:focus-visible {
 .app.workspace-studio:not(.is-preview) .canvas-wrap {
   padding-inline: 38px;
 }
+/* Sides and corners of a frame. Corners show with the photo, sides on their own. */
+.frame-edge {
+  position: absolute;
+  z-index: 2;
+  touch-action: none;
+}
+.frame-edge.n,
+.frame-edge.s {
+  right: 0;
+  left: 0;
+  height: 7px;
+  cursor: ns-resize;
+}
+.frame-edge.w,
+.frame-edge.e {
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: ew-resize;
+}
+.frame-edge.n {
+  top: 0;
+}
+.frame-edge.s {
+  bottom: 0;
+}
+.frame-edge.w {
+  left: 0;
+}
+.frame-edge.e {
+  right: 0;
+}
+.frame-edge.nw,
+.frame-edge.ne,
+.frame-edge.sw,
+.frame-edge.se {
+  width: 13px;
+  height: 13px;
+  border: 0 solid #fff;
+  opacity: 0;
+  filter: drop-shadow(0 0 1px #000a);
+}
+.frame-edge.nw {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+  border-width: 3px 0 0 3px;
+}
+.frame-edge.ne {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+  border-width: 3px 3px 0 0;
+}
+.frame-edge.sw {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+  border-width: 0 0 3px 3px;
+}
+.frame-edge.se {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+  border-width: 0 3px 3px 0;
+}
+.photo-frame:hover .frame-edge,
+.photo-frame.selected .frame-edge {
+  opacity: 1;
+}
+.frame-edge.n:hover,
+.frame-edge.s:hover,
+.frame-edge.w:hover,
+.frame-edge.e:hover {
+  background: #9bd13a99;
+}
+.dragging-photo .frame-edge {
+  display: none;
+}
+.photo-frame.arranging {
+  z-index: 5;
+  outline: 2px solid #9bd13a;
+  outline-offset: 0;
+}
+.dragging-photo:has(.placing) .drag-ghost {
+  display: none;
+}
+.snap-line {
+  position: absolute;
+  z-index: 6;
+  background: #e0409a;
+  pointer-events: none;
+}
+.snap-line.across {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.snap-line.down {
+  right: 0;
+  left: 0;
+  height: 1px;
+}

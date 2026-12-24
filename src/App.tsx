@@ -7,7 +7,7 @@ import {
   useState,
   useMemo,
 } from "react";
-import type { CSSProperties, PointerEvent, ReactNode } from "react";
+import type { CSSProperties, PointerEvent, ReactNode, RefObject } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -72,6 +72,7 @@ import {
   effectivePpi,
   fitCrop,
   pinFrame,
+  placeFrame,
   makeSpread,
   changeSide,
   preflight,
@@ -126,6 +127,8 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
+import { moveRect, overlaps, resizeRect } from "./arrange.ts";
+import type { Edges, Lines } from "./arrange.ts";
 import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
 import { peekGap, useSlide } from "./useSlide";
@@ -183,7 +186,7 @@ const shortcuts: [string, string][] = [
   ],
   [
     mac ? "⌥⇧← ⌥⇧→" : "Alt+Shift+← →",
-    "Move the spread, after clicking it in the panel",
+    "Move the photo a little, or the spread after clicking it in the panel",
   ],
   ["← →", "Previous or next spread"],
   ["↑ ↓", "Previous or next layout"],
@@ -288,6 +291,20 @@ function CropImage({
     </div>
   );
 }
+/** What is being dragged, before it is part of the album. */
+type Draft = { id: string; crop?: Crop; rect?: Rect; lines?: Lines };
+const frameEdges: [string, Edges["x"], Edges["y"]][] = [
+  ["n", 0, -1],
+  ["s", 0, 1],
+  ["w", -1, 0],
+  ["e", 1, 0],
+  ["nw", -1, -1],
+  ["ne", 1, -1],
+  ["sw", -1, 1],
+  ["se", 1, 1],
+];
+/** How near a line pulls a dragged frame, in pixels on the screen. */
+const pull = 6;
 function AlbumCanvas({
   project,
   spread,
@@ -299,6 +316,8 @@ function AlbumCanvas({
   onSelect,
   onCrop,
   onGrip,
+  onArrange,
+  draftRef,
   paperSize,
 }: {
   project: Project;
@@ -312,6 +331,10 @@ function AlbumCanvas({
   onCrop?: (id: string, crop: Crop) => void;
   /** The grip of a photo is pressed, to drag it to another place. */
   onGrip?: (event: PointerEvent, frame: Frame) => void;
+  /** A frame got another place or size by hand. */
+  onArrange?: (id: string, rect: Rect) => void;
+  /** Shows a frame in another place while it is dragged by its grip. */
+  draftRef?: RefObject<((draft: Draft | null) => void) | null>;
   paperSize?: { width: number; height: number };
 }) {
   const drag = useRef<{
@@ -322,7 +345,74 @@ function AlbumCanvas({
     height: number;
     crop: Crop;
   } | null>(null);
-  const [draft, setDraft] = useState<{ id: string; crop: Crop } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  if (draftRef) draftRef.current = setDraft;
+  const stopResize = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopResize.current?.(), []);
+  /** Drags a side or a corner of a frame. */
+  const startResize = (
+    event: PointerEvent<HTMLSpanElement>,
+    frame: Frame,
+    edges: Edges,
+  ) => {
+    // The photo itself moves its crop.
+    event.stopPropagation();
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const paper = event.currentTarget
+      .closest(".album-canvas")!
+      .getBoundingClientRect();
+    const from = { x: event.clientX, y: event.clientY };
+    const asset = project.assets.find((a) => a.id === frame.assetId);
+    let rect: Rect | undefined;
+    const move = (e: globalThis.PointerEvent) => {
+      const x = e.clientX - from.x,
+        y = e.clientY - from.y;
+      if (!rect && Math.hypot(x, y) < 3) return;
+      const next = resizeRect(
+        frame,
+        edges,
+        { x: x / paper.width, y: y / paper.height },
+        // Its own old sides pull as well.
+        spread.frames,
+        spread.side,
+        project,
+        { x: pull / paper.width, y: pull / paper.height },
+        e.shiftKey,
+      );
+      rect = next.rect;
+      setDraft({
+        id: frame.id,
+        ...next,
+        crop: asset
+          ? placeFrame(frame, rect, asset, project).frame.crop
+          : frame.crop,
+      });
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", key, true);
+      stopResize.current = null;
+      setDraft(null);
+    };
+    const up = () => {
+      const done = rect;
+      end();
+      if (done) onArrange?.(frame.id, done);
+    };
+    const key = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === "Escape") end();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("keydown", key, true);
+    stopResize.current = end;
+  };
   const pointerDown = (event: PointerEvent<HTMLDivElement>, frame: Frame) => {
     if (!interactive || event.button !== 0) return;
     event.stopPropagation();
@@ -404,17 +494,20 @@ function AlbumCanvas({
       )}
       {spread.frames.map((f) => {
         const a = project.assets.find((a) => a.id === f.assetId);
-        const current = draft?.id === f.id ? { ...f, crop: draft.crop } : f;
+        const mine = draft?.id === f.id ? draft : undefined;
+        const current = mine
+          ? { ...f, ...mine.rect, crop: mine.crop ?? f.crop }
+          : f;
         return (
           <div
             key={f.id}
             data-id={f.id}
-            className={`photo-frame ${selected === f.id && interactive ? "selected" : ""}`}
+            className={`photo-frame ${selected === f.id && interactive ? "selected" : ""} ${mine?.rect ? "arranging" : ""}`}
             style={{
-              left: `${f.x * 100}%`,
-              top: `${f.y * 100}%`,
-              width: `${f.width * 100}%`,
-              height: `${f.height * 100}%`,
+              left: `${current.x * 100}%`,
+              top: `${current.y * 100}%`,
+              width: `${current.width * 100}%`,
+              height: `${current.height * 100}%`,
             }}
             tabIndex={interactive ? 0 : undefined}
             role={interactive ? "button" : undefined}
@@ -443,29 +536,37 @@ function AlbumCanvas({
             ) : (
               <div className="missing-image">Missing asset</div>
             )}
+            {interactive && onGrip && (
+              <span
+                className="photo-grip"
+                aria-hidden
+                title={`Drag to move. On another photo they swap (${mac ? "⌥" : "Alt"} and an arrow key); hold ${mac ? "⌥" : "Alt"} to put it over that photo instead`}
+                onPointerDown={(e) => {
+                  // The photo itself moves its crop.
+                  e.stopPropagation();
+                  onGrip(e, f);
+                }}
+                // Otherwise WebKit selects text along the way and ends the drag.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  // That also keeps the focus, and a field would keep the keys.
+                  (document.activeElement as HTMLElement | null)?.blur();
+                }}
+                onClick={() => onSelect?.(f.id)}
+              >
+                <Move size={15} />
+              </span>
+            )}
             {interactive &&
-              onGrip &&
-              (spread.frames.length > 1 || project.spreads.length > 1) && (
+              onArrange &&
+              frameEdges.map(([name, x, y]) => (
                 <span
-                  className="photo-grip"
+                  key={name}
+                  className={`frame-edge ${name}`}
                   aria-hidden
-                  title={`Drag onto another photo to swap them (${mac ? "⌥" : "Alt"} and an arrow key), or onto another spread to move it`}
-                  onPointerDown={(e) => {
-                    // The photo itself moves its crop.
-                    e.stopPropagation();
-                    onGrip(e, f);
-                  }}
-                  // Otherwise WebKit selects text along the way and ends the drag.
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    // That also keeps the focus, and a field would keep the keys.
-                    (document.activeElement as HTMLElement | null)?.blur();
-                  }}
-                  onClick={() => onSelect?.(f.id)}
-                >
-                  <Move size={15} />
-                </span>
-              )}
+                  onPointerDown={(e) => startResize(e, f, { x, y })}
+                />
+              ))}
           </div>
         );
       })}
@@ -475,6 +576,18 @@ function AlbumCanvas({
           <span>Your story starts here</span>
           <small>Drag a photo onto the spread</small>
         </div>
+      )}
+      {draft?.lines?.x !== undefined && (
+        <div
+          className="snap-line across"
+          style={{ left: `${draft.lines.x * 100}%` }}
+        />
+      )}
+      {draft?.lines?.y !== undefined && (
+        <div
+          className="snap-line down"
+          style={{ top: `${draft.lines.y * 100}%` }}
+        />
       )}
       {guides && (
         <>
@@ -825,6 +938,29 @@ export default function App() {
         frames: active.frames.map((f) => (f.id === id ? { ...f, crop } : f)),
       });
   }
+  /** Another place or size for a frame of the open spread, by hand. */
+  function arrangeFrame(id: string, rect: Rect) {
+    const from = active?.frames.find((f) => f.id === id);
+    if (!active || !from || active.locked) return;
+    const { x, y, width, height } = rect;
+    if (
+      from.x === x &&
+      from.y === y &&
+      from.width === width &&
+      from.height === height
+    )
+      return;
+    const asset = project.assets.find((a) => a.id === from.assetId);
+    const next = asset
+      ? placeFrame(from, rect, asset, project).frame
+      : { ...from, x, y, width, height };
+    const others = active.frames.filter((f) => f !== from);
+    // Later frames lie on top, on the screen and in the export.
+    const frames = others.some((f) => overlaps(f, next))
+      ? [...others, next]
+      : active.frames.map((f) => (f === from ? next : f));
+    changeSpread({ ...active, frames });
+  }
   function navigate(id: string) {
     setActiveId(id);
     setSelectedFrame("");
@@ -1130,7 +1266,30 @@ export default function App() {
       )[e.key];
       // With Shift the spread moves, not the photo. Only after using the panel.
       if (direction && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey) {
-        if (preview || !usedSpreads.current) return;
+        if (preview) return;
+        if (!usedSpreads.current) {
+          if (!frame || !active || active.locked) return;
+          e.preventDefault();
+          // A twentieth of an inch, without lining up.
+          const by = {
+            x: { left: -1, right: 1, up: 0, down: 0 }[direction],
+            y: { left: 0, right: 0, up: -1, down: 1 }[direction],
+          };
+          arrangeFrame(
+            frame.id,
+            moveRect(
+              frame,
+              {
+                x: (by.x * 0.05) / (project.pageWidth * 2),
+                y: (by.y * 0.05) / project.pageHeight,
+              },
+              [],
+              active.side,
+              project,
+            ).rect,
+          );
+          return;
+        }
         e.preventDefault();
         nudgeSpreads(direction === "left" || direction === "up" ? -1 : 1);
         return;
@@ -1814,12 +1973,29 @@ export default function App() {
       } One undo brings it back.`,
     );
   }
+  /** The photo that is held by its grip, and where it was taken. */
+  const gripped = useRef<{
+    frame: Frame;
+    paper: DOMRect;
+    x: number;
+    y: number;
+  } | null>(null);
+  const draftRef = useRef<((draft: Draft | null) => void) | null>(null);
+  const shownDraft = useRef("null");
+  /** Also asked for while the pointer rests, so only what is new is drawn. */
+  function showDraft(draft: Draft | null) {
+    const now = JSON.stringify(draft);
+    if (now === shownDraft.current) return;
+    shownDraft.current = now;
+    draftRef.current?.(draft);
+  }
   const placedDrag = usePhotoDrag(
     (id, place, misfit) => {
       if (misfit)
         notify(
           "These photos do not suit each other’s frames, so nothing changed. Hold Control while you drop to swap them anyway.",
         );
+      else if (place?.rect) arrangeFrame(id, place.rect);
       else if (place?.frameId) swapWith(id, place.frameId);
       else if (place?.spreadId) moveToSpread(id, place.spreadId);
       else
@@ -1829,8 +2005,44 @@ export default function App() {
             : "Drop a photo on another photo to swap them, or on another spread to move it.",
         );
     },
-    (x, y, id) => {
-      const target = placeAt(x, y);
+    (x, y, id, free) => {
+      const target = placeAt(x, y, id);
+      const held = gripped.current;
+      const { frameId: over, spreadId: panel } = target?.place ?? {};
+      if (target && held?.frame.id === id && !panel && active) {
+        const { frame, paper } = held;
+        const at = {
+          x: (x - paper.left) / paper.width,
+          y: (y - paper.top) / paper.height,
+        };
+        // In its own old place a photo is only shifted a little.
+        const inside =
+          at.x >= frame.x &&
+          at.x <= frame.x + frame.width &&
+          at.y >= frame.y &&
+          at.y <= frame.y + frame.height;
+        if (!over || inside || free) {
+          const next = moveRect(
+            frame,
+            {
+              x: (x - held.x) / paper.width,
+              y: (y - held.y) / paper.height,
+            },
+            // Its own old place pulls as well.
+            active.frames,
+            active.side,
+            project,
+            { x: pull / paper.width, y: pull / paper.height },
+          );
+          showDraft({ id, ...next });
+          return {
+            element: target.element.closest(".album-canvas")!,
+            place: { rect: next.rect },
+            mark: "placing",
+          };
+        }
+      }
+      showDraft(null);
       if (!target) return;
       const { frameId, spreadId } = target.place;
       if (!frameId && !spreadId) return;
@@ -1853,6 +2065,7 @@ export default function App() {
         );
       return { ...target, refused, misfit };
     },
+    () => showDraft(null),
   );
   /** A spread that is dragged takes the other chosen ones along. */
   const spreadsWith = (id: string) => {
@@ -3083,7 +3296,17 @@ export default function App() {
                             setStudioInspectorOpen(true);
                         }}
                         onCrop={updateCrop}
+                        onArrange={arrangeFrame}
+                        draftRef={draftRef}
                         onGrip={(e, f) => {
+                          gripped.current = {
+                            frame: f,
+                            paper: e.currentTarget
+                              .closest(".album-canvas")!
+                              .getBoundingClientRect(),
+                            x: e.clientX,
+                            y: e.clientY,
+                          };
                           const asset = project.assets.find(
                             (a) => a.id === f.assetId,
                           );

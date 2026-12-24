@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
+import type { Rect } from "./model.ts";
 
 /** Where a photo is dropped: a spread, and a frame when it is over one. */
 export type DropPlace = {
@@ -7,6 +8,8 @@ export type DropPlace = {
   frameId?: string;
   /** For a spread that is dragged: behind this one instead of in front. */
   after?: boolean;
+  /** A place of its own on the open spread, instead of a frame. */
+  rect?: Rect;
 };
 
 type Target = {
@@ -23,11 +26,19 @@ type Target = {
 const distance = 5;
 
 /** The open spread, one of its frames or a spread in the spread panel. */
-export function placeAt(x: number, y: number): Target | null | undefined {
-  const under = document.elementFromPoint(x, y);
+export function placeAt(
+  x: number,
+  y: number,
+  /** A frame that is dragged itself: what lies under it counts. */
+  dragged?: string,
+): Target | null | undefined {
+  const all = document.elementsFromPoint(x, y);
+  const under = all[0];
   const canvas = under?.closest(".album-canvas.interactive");
   if (canvas) {
-    const frame = under!.closest<HTMLElement>(".photo-frame");
+    const frame = all
+      .map((element) => element.closest<HTMLElement>(".photo-frame"))
+      .find((f) => f && canvas.contains(f) && f.dataset.id !== dragged);
     return { element: frame ?? canvas, place: { frameId: frame?.dataset.id } };
   }
   const thumb = under?.closest<HTMLElement>(".spread-thumb");
@@ -86,7 +97,11 @@ export function usePhotoDrag(
     x: number,
     y: number,
     id: string,
-  ) => Target | null | undefined = placeAt,
+    /** Option is held: a place of its own, also over another photo. */
+    free: boolean,
+  ) => Target | null | undefined = (x, y) => placeAt(x, y),
+  /** The drag is over, dropped or not. */
+  onEnd?: () => void,
 ) {
   const [ghost, setGhost] = useState<{
     x: number;
@@ -99,6 +114,8 @@ export function usePhotoDrag(
   } | null>(null);
   const drop = useRef(onDrop);
   drop.current = onDrop;
+  const over = useRef(onEnd);
+  over.current = onEnd;
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
 
@@ -113,7 +130,8 @@ export function usePhotoDrag(
     const from = { x: event.clientX, y: event.clientY };
     let dragging = false,
       cancelled = false;
-    let anyway = event.ctrlKey;
+    let anyway = event.ctrlKey,
+      free = event.altKey;
     let target: Target | null | undefined;
     const aim = (next: typeof target) => {
       if (
@@ -130,7 +148,7 @@ export function usePhotoDrag(
     };
     let at = from;
     const spot = () => {
-      const next = find(at.x, at.y, photo.id);
+      const next = find(at.x, at.y, photo.id, free);
       return next && { ...next, misfit: next.misfit && !anyway };
     };
     const look = () => {
@@ -146,6 +164,7 @@ export function usePhotoDrag(
     const hide = () => {
       aim(undefined);
       setGhost(null);
+      over.current?.();
       document.body.classList.remove("dragging-photo");
     };
     const end = () => {
@@ -170,6 +189,7 @@ export function usePhotoDrag(
       dragging = true;
       document.body.classList.add("dragging-photo");
       anyway = e.ctrlKey;
+      free = e.altKey;
       setGhost({
         x: e.clientX,
         y: e.clientY,
@@ -183,7 +203,8 @@ export function usePhotoDrag(
       const dropped = dragging && !cancelled;
       at = { x: e.clientX, y: e.clientY };
       anyway = e.ctrlKey;
-      const over = dropped ? spot() : undefined;
+      free = e.altKey;
+      const place = dropped ? spot() : undefined;
       if (dragging) {
         // The click that ends a drag selects nothing.
         const ignore = (click: MouseEvent) => {
@@ -194,7 +215,7 @@ export function usePhotoDrag(
         setTimeout(() => window.removeEventListener("click", ignore, true));
       }
       end();
-      if (dropped) drop.current(photo.id, over?.place, over?.misfit);
+      if (dropped) drop.current(photo.id, place?.place, place?.misfit);
     };
     const key = (e: KeyboardEvent) => {
       if (!dragging) return;
@@ -203,6 +224,10 @@ export function usePhotoDrag(
       if (cancelled) return;
       if (e.key === "Control") {
         anyway = e.type === "keydown";
+        look();
+      }
+      if (e.key === "Alt") {
+        free = e.type === "keydown";
         look();
       }
       // The click of the later release must still be ignored.

@@ -62,6 +62,17 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## W5 Move and resize photos freely
+
+From the owner's list of 24 December 2026; the spec has no task ID for it.
+
+- **Resize (W5b):** the sides and corners of a photo are dragged. Corners show when the pointer is on the photo or it is selected; a side lights up under the pointer. Shift with a corner keeps the shape. The picture is never squeezed: zoom and focus stay as far as they fit (`placeFrame`).
+- **Move (W5a):** the grip moves the photo to any place on the spread, and it follows the pointer. With the pointer on another photo they still swap (DEV-014), except while the pointer is still inside the photo's own old place. Holding Option puts it over the other photo instead; the later one lies on top, on the screen and in the export.
+- A dragged photo or side lines up with the pages, the safe zone, other photos and its own old place, within 6 pixels, and shows a line while it does (`src/arrange.ts`).
+- Option+Shift and an arrow key move the selected photo a twentieth of an inch. After using the spread panel the same keys move the spread (W1).
+- Photos stay on the paper and on the active page of a cover. They cross the fold only when the album allows it, as Preflight demands. Locked spreads and Preview have no handles.
+- One drag is one undo step and Escape cancels it. The arrangement shows as **Custom**; choosing a layout, adding, removing or sorting photos arranges the spread again.
+
 ## W4 The spreads beside the open one
 
 From the owner's list of 24 December 2026; the spec has no task ID for it.

@@ -106,10 +106,11 @@ test("a cancelled drag, another place and a locked spread change nothing", async
   await expect(page.locator(".drag-ghost, .drop-target")).toHaveCount(0);
   await page.mouse.up();
 
-  // Back on its own frame.
+  // Back where it was taken.
   await take(page, a.id);
+  const start = await centre(page, `${frame(a.id)} .photo-grip`);
   await page.mouse.move(...target, { steps: 4 });
-  await page.mouse.move(...(await centre(page, frame(a.id))), { steps: 4 });
+  await page.mouse.move(...start, { steps: 4 });
   await expect(page.locator(".drop-target")).toHaveCount(0);
   await page.mouse.up();
   await expect(page.locator(".toast")).toHaveCount(0);
