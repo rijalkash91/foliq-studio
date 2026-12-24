@@ -255,7 +255,8 @@ test("retouch preserves every crop for matching proportions and flags changed pr
 test("exports full spreads, opening/closing single pages and a revision report", async ({
   page,
 }) => {
-  await page.getByRole("button", { name: "Export proof", exact: true }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: /for Proof/ }).click();
   const promise = page.waitForEvent("download");
   await page
     .getByRole("dialog")
@@ -395,7 +396,8 @@ test("offers full bleed layouts and exports an optional bleed proof without resi
     height: 1,
   });
   expect(edited.project.spreads[1].frames[0].width).toBeLessThan(0.5);
-  await page.getByRole("button", { name: "Export proof", exact: true }).click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: /for Proof/ }).click();
   await dialog.getByRole("checkbox", { name: /Include bleed/ }).check();
   const download = page.waitForEvent("download");
   await dialog

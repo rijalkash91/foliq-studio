@@ -21,7 +21,29 @@ export async function saveFile(blob: Blob, name: string): Promise<SaveResult> {
     );
     return saved ? "saved" : "cancelled";
   } catch (error) {
-    // Rust errors arrive as plain strings.
-    throw error instanceof Error ? error : new Error(String(error));
+    throw asError(error);
   }
 }
+
+// Rust errors arrive as plain strings.
+const asError = (error: unknown) =>
+  error instanceof Error ? error : new Error(String(error));
+const call = <T>(...args: Parameters<typeof invoke>): Promise<T> =>
+  invoke<T>(...args).catch((error) => {
+    throw asError(error);
+  });
+
+/** Asks where a folder for a print export goes; false when cancelled. */
+export const beginExport = (name: string) =>
+  call<boolean>("begin_export", { name });
+
+/** Writes one file into that folder. `name` must be ASCII. */
+export const exportPage = (name: string, data: Uint8Array) =>
+  call<void>("export_page", data, { headers: { "x-file-name": name } });
+
+/** Names the folder once all `files` are there, and returns the name. */
+export const finishExport = (files: number) =>
+  call<string>("finish_export", { files });
+
+/** Removes what was written of an export that is not finished. */
+export const cancelExport = () => call<void>("cancel_export");

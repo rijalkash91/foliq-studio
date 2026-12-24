@@ -10,9 +10,9 @@ The first milestone is a functional editor and testable document/storage/export 
 | P0-04 Editor       | Three workspaces, two themes, crop/zoom, layouts, undo/redo, storyboard reorder, spread locks, saved templates                                                                       |
 | P0-05 Geometry     | 1–8 photo layouts, fold avoidance, single opening/closing proof pages tested; custom template editor, physical bleed and measured print safe zones pending                           |
 | P0-06 Retouch      | All-usage CSV, unique filename list, refresh with crop preservation and changed-proportion review; native watcher/Lightroom integration pending                                      |
-| P0-07 Color        | Explicit unverified-profile warning; ICC input/conversion/output work not started                                                                                                    |
+| P0-07 Color        | Profiles read before print; converted to sRGB by WebKit and embedded; CMYK refused; no lab profiles                                                                                  |
 | P0-08 Preflight    | Missing stored assets, geometry bounds, fold crossing, PPI, empty spreads, retouch flags; lab-preset rules and recorded exceptions pending                                           |
-| P0-09 Output       | JPEG proof and whole-album ZIP/report with optional edge-extended bleed; final print JPEG/PDF pending                                                                                |
+| P0-09 Output       | JPEG proof and whole-album ZIP/report with optional edge-extended bleed; print JPEG in the Mac app, no test print yet; PDF pending                                                   |
 | P1 Proofing/Studio | Local preview only; no links, comments, approvals, access control or cloud                                                                                                           |
 | P2 AI/Ecosystem    | Out of scope for this build                                                                                                                                                          |
 
@@ -31,6 +31,6 @@ Browser tests exercise real photo import, portable backup/open with original byt
 2. Install/validate Rust and build the Tauri shell. Add native file dialogs, transactionally persisted SQLite metadata, managed-original directories, recovery checkpoints and native portable open/save. Test actual process interruption and full-disk failures.
 3. Introduce bounded background work and proxy caches, then benchmark 300–1,000 real photos on a recorded Mac configuration.
 4. Implement version-specific retouch review per usage and a usable native file watcher/relink workflow.
-5. Implement ICC detection and controlled conversion, one written lab preset, bleed-aware print rasterization/PDF and independent output inspection. Run physical print comparisons before any pilot.
+5. One written lab preset, and PDF if a lab needs it. Run physical print comparisons before any pilot.
 
 No claim is made that the PRD's speed target or print acceptance criteria have been met.

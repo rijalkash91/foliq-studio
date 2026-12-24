@@ -2399,7 +2399,7 @@ select:focus-visible {
   margin: 0;
   color: var(--muted);
 }
-.sort-picker {
+.menu-button {
   position: relative;
 }
 .sort-menu {
@@ -2631,4 +2631,40 @@ select:focus-visible {
   color: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+.export-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 230px;
+  background: var(--panel);
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  box-shadow: 0 10px 40px #10281d24;
+  padding: 7px;
+  z-index: 80;
+}
+.export-menu > button {
+  display: block;
+  width: 100%;
+  padding: 9px;
+  border-radius: 5px;
+  color: var(--text);
+  text-align: left;
+}
+.export-menu > button:hover:not(:disabled),
+.export-menu > button:focus-visible {
+  background: var(--tint);
+}
+.export-menu > button:disabled {
+  opacity: 0.55;
+}
+.export-menu b {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+}
+.export-menu small {
+  color: var(--muted);
+  font-size: 11px;
 }

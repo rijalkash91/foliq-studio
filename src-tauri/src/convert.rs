@@ -161,7 +161,7 @@ impl Conversion {
 
 /// Creates `stem` + `extension` in `folder`, or `stem 2` and so on when taken.
 /// The file system decides what counts as the same name.
-fn unused<T>(
+pub(crate) fn unused<T>(
     folder: &Path,
     stem: &str,
     extension: &str,

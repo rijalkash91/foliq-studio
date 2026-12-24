@@ -128,3 +128,20 @@ test("the header and toolbars fit the smallest desktop window", async ({
       ).toBeInViewport({ ratio: 1 });
   }
 });
+
+test("the Export menu offers print only in the Mac app, and works with the keyboard", async ({
+  page,
+}) => {
+  const button = page.getByRole("button", { name: "Export", exact: true });
+  await button.click();
+  await expect(
+    page.getByRole("menuitem", { name: /for Print/ }),
+  ).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: /for Proof/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(button).toBeFocused();
+  await button.click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toContainText("Screen proof");
+});

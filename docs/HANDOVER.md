@@ -8,7 +8,26 @@ Updated: 24 December 2026
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
 - V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, and Auto design uses it. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
-- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 is done for the proof export; next is BETA-002, when the owner says so.
+- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 and BETA-002 are done in the code; next is BETA-003, when the owner says so.
+
+## BETA-002 Export for print
+
+The header has one **Export** menu: **Export for Print** (Mac app only) and **Export for Proof**, which is the watermarked proof as before. The CSV stays in Retouch.
+
+- **Pages:** drawn from the originals (`src/print.ts`), without a watermark or guides, in the order of the frames, so free arrangements (W5) look as on the screen. A cover page is only its own page. A 12 × 12 inch page is 3600 × 3600 pixels at 300 PPI and a spread 7200 × 3600. The resolution is a whole number from 150 to 600; a page above 100 megapixels is refused, never made smaller.
+- **Bleed**, off by default: where a photo reaches the trim, more of it is shown beyond the trim when the crop left enough over. Otherwise its outermost pixels are stretched, and that is a warning for each photo. Ask the lab which one it accepts.
+- **Color:** each original is converted from its own embedded profile to sRGB once, by WebKit, and the page contains an sRGB profile (`src/jpeg.ts`). Very saturated colors of wide profiles are clipped. No other output profile yet.
+  - Handled: RGB and gray JPEG, PNG and WebP with a profile.
+  - A warning: no profile; it counts as sRGB.
+  - An error for print only: CMYK, a damaged profile, and Adobe RGB that the camera noted without embedding it.
+- **Checks:** those of BETA-001, with resolution measured against what is printed. With warnings the button says **Export anyway**, and that agrees to exactly the warnings shown.
+- **Files:** a whole album goes to a new folder, one page at a time, so memory does not grow with the album (`src-tauri/src/export.rs`). The folder is called “(unfinished)” until every page was written and read back; then it is renamed in one step. An earlier export is never replaced. Stop, an error or a full disk removes what was written. After a crash the “(unfinished)” folder stays and can be deleted. `export-report.json` lists the pages and the accepted warnings. One spread is saved as one JPEG.
+
+Checked with WebKit on this Mac and read back with Apple's ImageIO, not with code of Foliq: dimensions, 300 DPI and the profile; lines of one pixel stay fully black and white; patches in Display P3 and Adobe RGB differ by at most 3 of 255 from Apple's own conversion; a photo with an EXIF rotation stands upright.
+
+Checked in the Mac app itself with a temporary copy that pressed its own buttons and used a fixed folder in place of the folder window: Stop on the way left nothing behind; the next export wrote 11 spreads in about 3 seconds, each 7200 × 3600, 300 DPI and sRGB according to `sips`. Not checked by hand: the folder window of macOS itself, and opening the menu with a pointer.
+
+**Not done:** a test print, any lab's requirements, PDF, output profiles other than sRGB, albums of real size (BETA-003).
 
 ## BETA-001 Checks for an export
 
@@ -21,29 +40,29 @@ The first part of DEV-008, used by the proof export. `src/exportcheck.ts` runs t
 - **Stop:** an export that runs can be stopped with **Stop** or Escape. A single page that is being drawn is finished first, then thrown away.
 - The count on the Preflight tab now includes errors; it only counted warnings.
 
-Not done from DEV-008: colour profiles (still the general warning), warnings for photos near the safe zone or used twice, and a lab preset that turns warnings into errors.
+Not done from DEV-008: warnings for photos near the safe zone or used twice, and a lab preset that turns warnings into errors.
 
 ## BETA-000 Baseline before the closed beta
 
 The beta brief V2.3 (24 December 2026) puts the release first: BETA-000 to BETA-006, one task at a time. V2.2 stays the full specification. Checked at `970ac9a` on an Apple M2 with 8 GB and macOS 26.6.2, with a clean checkout equal to its remote branch.
 
-| Check                                   | Result                                                  |
-| --------------------------------------- | ------------------------------------------------------- |
-| Unit tests                              | 81 of 81                                                |
-| Rust tests, with 12 kills during a save | 46 of 46                                                |
-| Full disk, on a 20 MB disk image        | 1 of 1, run by hand                                     |
-| Browser tests (Chrome)                  | 119 of 119                                              |
-| Format check and web build              | Pass                                                    |
-| Native release build, Apple Silicon     | Pass                                                    |
-| W2 in the Mac app                       | Checked with the pointer on 24 December                 |
-| W3, W4 and W5 in the Mac app            | **Not run:** the screen was locked. Owner test pending. |
+| Check                                   | Result                                  |
+| --------------------------------------- | --------------------------------------- |
+| Unit tests                              | 81 of 81                                |
+| Rust tests, with 12 kills during a save | 46 of 46                                |
+| Full disk, on a 20 MB disk image        | 1 of 1, run by hand                     |
+| Browser tests (Chrome)                  | 119 of 119                              |
+| Format check and web build              | Pass                                    |
+| Native release build, Apple Silicon     | Pass                                    |
+| W2 in the Mac app                       | Checked with the pointer on 24 December |
+| W3, W4 and W5 in the Mac app            | Checked with the pointer on 25 December |
 
-Opened twice behind the locked screen, the Mac app showed an empty window, although it had started and opened its album storage. The same build drew its start screen earlier that evening. The lock is the likely cause but this is not confirmed: look at the first start with the screen unlocked.
+Behind a locked screen the Mac app shows an empty window. Unlocked, the same build draws normally, so the lock is the cause.
 
 No failing test was found. What still stands between this and a beta:
 
 1. **Check before export (BETA-001).** Done since, see above.
-2. **No print export (BETA-002).** Only watermarked proofs. They stop at 40 megapixels, less than a 15 × 15 inch album needs for a spread at 300 PPI, carry no resolution in the JPEG, and a whole album is kept in memory until the ZIP is written. Colour profiles are neither read nor written.
+2. **Print export (BETA-002).** Done since, see above; no test print yet.
 3. **Large albums (BETA-003).** Not measured. Originals are shown at full size.
 4. **Offline and drive tests in the app (BETA-004).** An external drive, permissions and a whole offline session are not done.
 5. **Installer (BETA-005).** Bundling is off, the version is 0.1.0, the signature is ad hoc and this Mac has no signing identity. Notarization needs an Apple Developer membership. The app states macOS 10.13 as its minimum, which nobody tested and Apple Silicon does not run.

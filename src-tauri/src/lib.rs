@@ -1,5 +1,6 @@
 mod close;
 mod convert;
+mod export;
 pub mod linked;
 pub mod photos;
 mod project;
@@ -17,6 +18,7 @@ pub fn run() {
             app.manage(project::ProjectSession::load(app.handle()));
             app.manage(close::CloseGuard::default());
             app.manage(convert::Conversion::default());
+            app.manage(export::Export::default());
             app.manage(photos::Photos::load(app.handle()));
             #[cfg(target_os = "macos")]
             if !close::macos::install(app.handle()) {
@@ -44,6 +46,10 @@ pub fn run() {
             convert::begin_conversion,
             convert::convert_photo,
             convert::cancel_conversion,
+            export::begin_export,
+            export::export_page,
+            export::finish_export,
+            export::cancel_export,
             close::set_unsaved,
             close::quit_app
         ])

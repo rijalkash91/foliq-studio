@@ -118,7 +118,13 @@ import {
 import type { LinkedPhotos } from "./photos.ts";
 import { onCloseRequested, quitApp, reportUnsaved } from "./close.ts";
 import { convertProject } from "./convert.ts";
-import { saveFile } from "./save.ts";
+import {
+  beginExport,
+  cancelExport,
+  exportPage,
+  finishExport,
+  saveFile,
+} from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
 import { fullBleedLayout, layoutInfo } from "./layouts.ts";
@@ -127,7 +133,17 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
-import { checkExport, whyBlocked } from "./exportcheck.ts";
+import { checkExport, sumUp, whyBlocked } from "./exportcheck.ts";
+import { Incomplete, readColor } from "./color.ts";
+import type { PhotoColor } from "./color.ts";
+import {
+  colorFindings,
+  printFindings,
+  printPpi,
+  printSize,
+  renderPrint,
+} from "./print.ts";
+import MenuButton from "./MenuButton.tsx";
 import { moveRect, overlaps, resizeRect } from "./arrange.ts";
 import type { Edges, Lines } from "./arrange.ts";
 import { moveItems } from "./order.ts";
@@ -730,6 +746,10 @@ export default function App() {
   const [proofPpi, setProofPpi] = useState(100),
     [includeBleed, setIncludeBleed] = useState(false),
     [exportScope, setExportScope] = useState<"current" | "all">("all"),
+    [exportKind, setExportKind] = useState<"proof" | "print">("proof"),
+    [ppiForPrint, setPpiForPrint] = useState(String(printPpi.usual)),
+    /** What the photos say about their colors, by version; those never change. */
+    [colors, setColors] = useState<Record<string, PhotoColor>>({}),
     [form, setForm] = useState({
       name: "",
       client: "",
@@ -837,25 +857,112 @@ export default function App() {
       else delete urls[version];
     return urls;
   }, [storedUrls, photos]);
-  const findings = preflight(project, new Set(Object.keys(urls)), photos),
+  const findings = [
+      ...preflight(project, new Set(Object.keys(urls)), photos),
+      ...project.spreads.flatMap((s) =>
+        s.frames.flatMap((f) => {
+          const a = project.assets.find((a) => a.id === f.assetId);
+          return a
+            ? colorFindings(a, colors[a.version], {
+                spreadId: s.id,
+                frameId: f.id,
+              })
+            : [];
+        }),
+      ),
+    ],
     errors = findings.filter((f) => f.level === "error"),
     warnings = findings.filter((f) => f.level === "warning"),
     toReview = errors.length + warnings.length;
   const exportSettings = {
+    kind: exportKind,
     spreadIds:
       exportScope === "all"
         ? project.spreads.map((s) => s.id)
         : active
           ? [active.id]
           : [],
-    ppi: proofPpi,
+    ppi: exportKind === "print" ? Number(ppiForPrint) : proofPpi,
     bleed: includeBleed && project.bleed > 0,
   };
+  const checkNow = (
+    p: Project,
+    settings: typeof exportSettings,
+    available: string[],
+    found: LinkedPhotos,
+  ) =>
+    checkExport(
+      p,
+      settings,
+      new Set(available),
+      found,
+      settings.kind === "print"
+        ? printFindings(
+            p,
+            p.spreads.filter((s) => settings.spreadIds.includes(s.id)),
+            colors,
+            settings.ppi,
+            settings.bleed,
+          )
+        : [],
+    );
   // Exactly what the export window shows, and so what the button agrees to.
   const exportCheck =
     modal === "export"
-      ? checkExport(project, exportSettings, new Set(Object.keys(urls)), photos)
+      ? checkNow(project, exportSettings, Object.keys(urls), photos)
       : null;
+  /** Photos in the print export whose colors are not known yet. */
+  const uncheckedColors =
+    modal === "export" && exportKind === "print"
+      ? project.assets.filter(
+          (a) =>
+            !colors[a.version] &&
+            urls[a.version] &&
+            project.spreads.some(
+              (s) =>
+                exportSettings.spreadIds.includes(s.id) &&
+                s.frames.some((f) => f.assetId === a.id),
+            ),
+        )
+      : [];
+  const nextColor = uncheckedColors[0];
+  useEffect(() => {
+    if (!nextColor) return;
+    let current = true;
+    void colorOf(nextColor)
+      .catch((): PhotoColor => ({
+        model: "unknown",
+        profile: "",
+        problem: "damaged",
+      }))
+      .then((color) => {
+        if (current) setColors((c) => ({ ...c, [nextColor.version]: color }));
+      });
+    return () => {
+      current = false;
+    };
+  }, [nextColor?.version]);
+  /** Usually the start of the file is enough to know. */
+  async function colorOf({ version, source }: Asset): Promise<PhotoColor> {
+    const start = 1 << 20;
+    if (source)
+      return readColor(await (await fetch(urls[version])).arrayBuffer());
+    const linked = version in latestPhotos.current;
+    const read = async (limit?: number) => {
+      const blob = linked
+        ? await readPhoto(version, limit)
+        : (pendingBlobs.current.get(version) ?? (await readOriginal(version)));
+      if (!blob) throw new Error("The original is not there.");
+      return (limit ? blob.slice(0, limit) : blob).arrayBuffer();
+    };
+    try {
+      const data = await read(start);
+      return readColor(data, data.byteLength < start);
+    } catch (error) {
+      if (!(error instanceof Incomplete)) throw error;
+      return readColor(await read());
+    }
+  }
   const findingGroups = Array.from(
     findings.reduce((groups, f) => {
       // "ppi-…" and the like come once for every photo or spread.
@@ -2383,25 +2490,39 @@ export default function App() {
     }
     closeModal();
   }
-  async function exportProof() {
-    if (!exportCheck || exportCheck.errors.length || busy) return;
+  function openExport(kind: typeof exportKind) {
+    setExportKind(kind);
+    setModal("export");
+    void recheckPhotos().catch((error) => notify(errorMessage(error)));
+  }
+  async function exportAlbum() {
+    if (
+      !exportCheck ||
+      exportCheck.errors.length ||
+      uncheckedColors.length ||
+      busy
+    )
+      return;
     const agreed = exportCheck.key,
       settings = exportSettings,
       stop = new AbortController();
     // The album as it is now; changes made from here on are not part of it.
     const p = latest.current.project;
+    const pages = p.spreads.filter((s) => settings.spreadIds.includes(s.id));
     const check = async () => {
       const found = await recheckPhotos();
       stop.signal.throwIfAborted();
       const ready = Object.keys(urls).filter(
         (version) => (found[version] ?? "ready") === "ready",
       );
-      const result = checkExport(p, settings, new Set(ready), found);
+      const result = checkNow(p, settings, ready, found);
       if (result.errors.length) throw new Error(whyBlocked(p, result.errors));
       return result;
     };
+    const name = `Foliq-${p.name.replace(/[^a-z0-9 -]/gi, "")}-R${p.revision}-${settings.kind}`;
+    const one = exportScope === "current";
     exporting.current = stop;
-    setBusy("Preparing screen proof…");
+    setBusy("Checking the photos…");
     try {
       await queueSave(latest.current, new Map(pendingBlobs.current));
       const { findings, key } = await check();
@@ -2409,34 +2530,62 @@ export default function App() {
         throw new Error(
           "Nothing was exported. The checks have changed; look at them again.",
         );
-      const [only] = settings.spreadIds;
+      if (settings.kind === "print" && !one) {
+        const folder = await printFolder(p, pages, settings, name, findings, {
+          stop,
+          check,
+        });
+        if (!folder) return;
+        notify(
+          `${pages.length} ${pages.length === 1 ? "page" : "pages"} for print saved in “${folder}”.`,
+        );
+        setModal(null);
+        return;
+      }
+      setBusy(one ? "Rendering the spread…" : "Preparing screen proof…");
       const blob =
-        exportScope === "current"
-          ? await renderSpread(
-              p,
-              p.spreads.find((s) => s.id === only)!,
-              urls,
-              settings.ppi,
-              settings.bleed,
+        settings.kind === "print"
+          ? new Blob(
+              [
+                (
+                  await renderPrint(
+                    p,
+                    pages[0],
+                    urls,
+                    settings.ppi,
+                    settings.bleed,
+                  )
+                ).data,
+              ],
+              { type: "image/jpeg" },
             )
-          : await albumZip(
-              p,
-              urls,
-              settings.ppi,
-              setBusy,
-              settings.bleed,
-              findings,
-              stop.signal,
-            );
+          : one
+            ? await renderSpread(
+                p,
+                pages[0],
+                urls,
+                settings.ppi,
+                settings.bleed,
+              )
+            : await albumZip(
+                p,
+                urls,
+                settings.ppi,
+                setBusy,
+                settings.bleed,
+                findings,
+                stop.signal,
+              );
       // A photo may have been replaced while the pages were made.
       await check();
       exporting.current = null;
-      const result = await saveFile(
-        blob,
-        `Foliq-${p.name.replace(/[^a-z0-9 -]/gi, "")}-R${p.revision}-proof.${exportScope === "current" ? "jpg" : "zip"}`,
-      );
+      const result = await saveFile(blob, `${name}.${one ? "jpg" : "zip"}`);
       if (result === "cancelled") return;
-      notify(`Revision ${p.revision} screen proof exported.`);
+      notify(
+        settings.kind === "print"
+          ? "1 page for print saved."
+          : `Revision ${p.revision} screen proof exported.`,
+      );
       setModal(null);
     } catch (error) {
       notify(
@@ -2447,6 +2596,65 @@ export default function App() {
     } finally {
       exporting.current = null;
       setBusy("");
+    }
+  }
+  /** One page at a time goes to disk, so a long album needs no more memory. */
+  async function printFolder(
+    p: Project,
+    pages: Spread[],
+    settings: typeof exportSettings,
+    name: string,
+    findings: Finding[],
+    { stop, check }: { stop: AbortController; check: () => Promise<unknown> },
+  ): Promise<string | null> {
+    if (!(await beginExport(name))) return null;
+    try {
+      const files = [];
+      for (const [i, spread] of pages.entries()) {
+        stop.signal.throwIfAborted();
+        setBusy(`Page ${i + 1} of ${pages.length}…`);
+        const { data, width, height } = await renderPrint(
+          p,
+          spread,
+          urls,
+          settings.ppi,
+          settings.bleed,
+        );
+        stop.signal.throwIfAborted();
+        const file = `${String(i + 1).padStart(3, "0")}-${spread.side}.jpg`;
+        await exportPage(file, data);
+        files.push({ file, width, height });
+      }
+      await check();
+      const { bleed } = printSize(p, "spread", settings.ppi, settings.bleed);
+      await exportPage(
+        "export-report.json",
+        new TextEncoder().encode(
+          JSON.stringify(
+            {
+              project: p.name,
+              revision: p.revision,
+              exportedAt: new Date().toISOString(),
+              type: "print",
+              ppi: settings.ppi,
+              trimInches: { page: p.pageWidth, height: p.pageHeight },
+              bleedPixelsPerEdge: bleed,
+              color: "sRGB IEC61966-2.1, embedded",
+              certifiedByLab: false,
+              pages: files,
+              accepted: findings.filter((f) => f.level === "warning"),
+            },
+            null,
+            2,
+          ),
+        ),
+      );
+      stop.signal.throwIfAborted();
+      exporting.current = null;
+      return await finishExport(files.length + 1);
+    } catch (error) {
+      await cancelExport().catch(() => {});
+      throw error;
     }
   }
   function gotoFinding(f: Finding) {
@@ -3199,20 +3407,31 @@ export default function App() {
               <CircleHelp size={18} />
             </button>
             <WorkspacePicker value={workspace} onChange={setWorkspace} />
-            <button
+            <MenuButton
+              label="Export"
               className="button primary header-export"
-              onClick={() => {
-                setModal("export");
-                void recheckPhotos().catch((error) =>
-                  notify(errorMessage(error)),
-                );
-              }}
+              menuClassName="export-menu"
               disabled={!!busy || !active}
+              items={[
+                {
+                  label: "Export for Print",
+                  detail: desktop
+                    ? "Full resolution JPEG"
+                    : "Only in the Mac app",
+                  disabled: !desktop,
+                  onChoose: () => openExport("print"),
+                },
+                {
+                  label: "Export for Proof",
+                  detail: "With a watermark, for the screen",
+                  onChoose: () => openExport("proof"),
+                },
+              ]}
             >
               <Upload size={16} />
-              <span>Export proof</span>
+              <span>Export</span>
               <ChevronDown size={12} />
-            </button>
+            </MenuButton>
           </div>
         </header>
         {view === "editor" && (
@@ -4365,7 +4584,9 @@ export default function App() {
                 : modal === "layouts"
                   ? "A place for every moment"
                   : modal === "export"
-                    ? "Ready to share your story?"
+                    ? exportKind === "print"
+                      ? "Export for print"
+                      : "Ready to share your story?"
                     : modal === "replace"
                       ? "Replace the current album?"
                       : modal === "unsaved"
@@ -4384,7 +4605,7 @@ export default function App() {
                 ? "The layouts that suit these photos come first. Photos may change places."
                 : "The layouts that suit these photos come first. Your photo order stays the same."
               : modal === "export"
-                ? `Screen proof · Revision ${project.revision}`
+                ? `${exportKind === "print" ? "Full resolution" : "Screen proof"} · Revision ${project.revision}`
                 : undefined
           }
           onClose={
@@ -4565,7 +4786,7 @@ export default function App() {
                   Photos reach the outside trim edges.{" "}
                   {active.side === "spread" && project.fold === "avoid"
                     ? "The center gutter stays clear. Choose Across under Fold protection to fill across it."
-                    : "To show artwork beyond the trim, enable Include bleed in Export proof."}
+                    : "To show artwork beyond the trim, turn on Include bleed when you export."}
                 </p>
               )}
               <div className="layout-gallery">
@@ -4630,17 +4851,19 @@ export default function App() {
           )}
           {exportCheck && (
             <>
-              <div className="export-proof-card">
-                <div className="export-icon">
-                  <FileImage size={27} />
+              {exportKind === "proof" && (
+                <div className="export-proof-card">
+                  <div className="export-icon">
+                    <FileImage size={27} />
+                  </div>
+                  <div>
+                    <h3>A beautiful screen proof.</h3>
+                    <p>
+                      JPEG previews for review. Originals and crops stay intact.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3>A beautiful screen proof.</h3>
-                  <p>
-                    JPEG previews for review. Originals and crops stay intact.
-                  </p>
-                </div>
-              </div>
+              )}
               <label className="field-label">
                 Export scope
                 <select
@@ -4650,22 +4873,37 @@ export default function App() {
                   }
                 >
                   <option value="all">
-                    Entire album · {project.spreads.length} spreads · ZIP
+                    Entire album · {project.spreads.length} spreads ·{" "}
+                    {exportKind === "print" ? "folder of JPEGs" : "ZIP"}
                   </option>
                   <option value="current">Current spread · JPEG</option>
                 </select>
               </label>
-              <label className="field-label">
-                Screen proof resolution
-                <select
-                  value={proofPpi}
-                  onChange={(e) => setProofPpi(Number(e.target.value))}
-                >
-                  <option value={72}>72 proof PPI · lightweight</option>
-                  <option value={100}>100 proof PPI · recommended</option>
-                  <option value={150}>150 proof PPI · detailed</option>
-                </select>
-              </label>
+              {exportKind === "print" ? (
+                <label className="field-label">
+                  Resolution (PPI)
+                  <input
+                    type="number"
+                    min={printPpi.least}
+                    max={printPpi.most}
+                    step={1}
+                    value={ppiForPrint}
+                    onChange={(e) => setPpiForPrint(e.target.value)}
+                  />
+                </label>
+              ) : (
+                <label className="field-label">
+                  Screen proof resolution
+                  <select
+                    value={proofPpi}
+                    onChange={(e) => setProofPpi(Number(e.target.value))}
+                  >
+                    <option value={72}>72 proof PPI · lightweight</option>
+                    <option value={100}>100 proof PPI · recommended</option>
+                    <option value={150}>150 proof PPI · detailed</option>
+                  </select>
+                </label>
+              )}
               <label className="proof-bleed">
                 <input
                   type="checkbox"
@@ -4676,7 +4914,9 @@ export default function App() {
                 <span>
                   <strong>Include bleed ({project.bleed} in per edge)</strong>
                   <small>
-                    Extends the trim edge pixels into the bleed area for review.
+                    {exportKind === "print"
+                      ? "Ask your lab. Uses more of the photo where the crop leaves some over."
+                      : "Extends the trim edge pixels into the bleed area for review."}
                   </small>
                 </span>
               </label>
@@ -4688,13 +4928,20 @@ export default function App() {
                   <b>
                     {exportCheck.errors.length
                       ? `${exportCheck.errors.length} ${exportCheck.errors.length === 1 ? "error" : "errors"} must be resolved`
-                      : "Ready for a screen proof"}
+                      : exportKind === "proof"
+                        ? "Ready for a screen proof"
+                        : uncheckedColors.length
+                          ? "Checking the photos…"
+                          : exportCheck.warnings.length
+                            ? "Look at this before you print"
+                            : "No problems found"}
                   </b>
                   <span>
-                    {exportCheck.warnings.length}{" "}
-                    {exportCheck.warnings.length === 1 ? "warning" : "warnings"}
-                    {exportScope === "all" &&
-                      " · report included with album ZIP"}
+                    {exportKind === "print"
+                      ? exportCheck.errors.length
+                        ? exportCheck.errors[0].detail
+                        : sumUp(project, exportCheck.warnings)
+                      : `${exportCheck.warnings.length} ${exportCheck.warnings.length === 1 ? "warning" : "warnings"}${exportScope === "all" ? " · report included with album ZIP" : ""}`}
                   </span>
                 </div>
                 <button
@@ -4710,8 +4957,9 @@ export default function App() {
               <div className="notice">
                 <CircleAlert size={18} />
                 <p>
-                  JPEG output is a watermarked screen proof. Print JPEG, PDF and
-                  ICC conversion are pending.
+                  {exportKind === "print"
+                    ? "sRGB files. Test on copies. Not lab-certified. Do not send production jobs without validation."
+                    : "A watermarked screen proof, not for print."}
                 </p>
               </div>
               <div className="modal-actions">
@@ -4720,10 +4968,19 @@ export default function App() {
                 </button>
                 <button
                   className="button primary"
-                  disabled={!!exportCheck.errors.length || !!busy}
-                  onClick={() => void exportProof()}
+                  disabled={
+                    !!exportCheck.errors.length ||
+                    !!uncheckedColors.length ||
+                    !!busy
+                  }
+                  onClick={() => void exportAlbum()}
                 >
-                  <Download size={16} /> Export proof
+                  <Download size={16} />{" "}
+                  {exportKind === "proof"
+                    ? "Export proof"
+                    : exportCheck.warnings.length
+                      ? "Export anyway"
+                      : "Export"}
                 </button>
               </div>
             </>

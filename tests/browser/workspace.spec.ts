@@ -337,7 +337,7 @@ test("preflight warnings group by reason with exact placements, and retouch sear
   await page.getByRole("button", { name: "Preflight", exact: true }).click();
   await expect(
     page.locator(".check-summary>div").nth(1).locator("strong"),
-  ).toHaveText("13");
+  ).toHaveText("12");
   const summary = page
     .locator(".finding-group summary")
     .filter({ hasText: "Low resolution" });

@@ -188,11 +188,20 @@ pub async fn check_photos(
     Ok(photos.check(ids))
 }
 
-/// The bytes of a linked photograph, for a backup that contains originals.
+/// The bytes of a linked photograph, for a backup that contains originals, or
+/// only the first `limit` bytes for what it says about itself.
 #[tauri::command]
-pub async fn read_photo(photos: State<'_, Photos>, id: String) -> Result<ipc::Response, String> {
-    match photos.read(&id) {
-        Ok((data, _)) => Ok(ipc::Response::new(data)),
+pub async fn read_photo(
+    photos: State<'_, Photos>,
+    id: String,
+    limit: Option<u64>,
+) -> Result<ipc::Response, String> {
+    let data = match limit {
+        Some(limit) => photos.start(&id, limit),
+        None => photos.read(&id).map(|(data, _)| data),
+    };
+    match data {
+        Ok(data) => Ok(ipc::Response::new(data)),
         Err(_) => Err("An original is missing or has changed. See Preflight.".into()),
     }
 }
@@ -313,6 +322,12 @@ impl Photos {
 
     pub(crate) fn get(&self, id: &str) -> Option<Link> {
         lock(&self.links).get(id).cloned()
+    }
+
+    fn start(&self, id: &str, limit: u64) -> Result<Vec<u8>, PhotoError> {
+        let mut data = Vec::new();
+        self.find(id)?.file.take(limit).read_to_end(&mut data)?;
+        Ok(data)
     }
 
     /// The bytes and media type of a linked photograph.
@@ -492,6 +507,8 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
         assert_eq!(response.body(), JPEG);
+        assert_eq!(photos.start("v1", 3).unwrap(), JPEG[..3]);
+        assert_eq!(photos.start("v1", 1 << 20).unwrap(), JPEG);
         assert_eq!(fs::read(&path).unwrap(), JPEG);
         assert_eq!(names(&folder), ["Aisyah é.jpg"]);
         fs::remove_dir_all(folder).unwrap();

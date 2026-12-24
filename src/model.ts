@@ -415,19 +415,11 @@ export function preflight(
         });
     });
   });
-  if (project.assets.length)
-    findings.push({
-      id: "icc",
-      level: "warning",
-      title: "Color profiles are not verified",
-      detail:
-        "This alpha does not read or convert ICC profiles. Export is for screen proofing only.",
-    });
   findings.push({
-    id: "proof",
+    id: "print",
     level: "info",
-    title: "Proof export only",
-    detail: `${project.spreads.length} spreads · ${project.pageWidth * 2} × ${project.pageHeight} in. Screen proofs can include an edge-extended bleed preview. ICC print output is unavailable.`,
+    title: "Colors and bleed are checked for print",
+    detail: `${project.spreads.length} spreads · ${project.pageWidth * 2} × ${project.pageHeight} in. Export for Print reads the color profile of every photo. Print files are sRGB and not certified by a lab.`,
   });
   return findings;
 }

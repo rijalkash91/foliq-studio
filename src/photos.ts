@@ -69,13 +69,17 @@ export const checkPhotos = (
   forgetOthers = false,
 ): Promise<LinkedPhotos> => invoke("check_photos", { ids, forgetOthers });
 
-/** The original bytes of a linked photograph. */
-export async function readPhoto(version: string): Promise<Blob> {
-  const data = await invoke<ArrayBuffer>("read_photo", { id: version }).catch(
-    (error) => {
-      throw new Error(String(error));
-    },
-  );
+/** The original bytes of a linked photograph, or only the first `limit`. */
+export async function readPhoto(
+  version: string,
+  limit?: number,
+): Promise<Blob> {
+  const data = await invoke<ArrayBuffer>("read_photo", {
+    id: version,
+    limit,
+  }).catch((error) => {
+    throw new Error(String(error));
+  });
   const start = new Uint8Array(data, 0, 1)[0];
   return new Blob([data], {
     type:

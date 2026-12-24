@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { blankProject, effectivePpi, makeSpread } from "../src/model.ts";
 import type { Asset } from "../src/model.ts";
-import { checkExport, placeOf, whyBlocked } from "../src/exportcheck.ts";
+import { checkExport, placeOf, sumUp, whyBlocked } from "../src/exportcheck.ts";
 
 const asset = (id: string, width = 6000, height = 4000): Asset => ({
   id,
@@ -31,6 +31,7 @@ const settings = (p: ReturnType<typeof album>, ...spreads: number[]) => ({
   ),
   ppi: 100,
   bleed: false,
+  kind: "proof" as const,
 });
 const ids = (list: { id: string }[]) => list.map((f) => f.id.split("-")[0]);
 
@@ -64,7 +65,7 @@ test("missing, unreadable and changed originals are errors", () => {
 
 test("nothing in scope is an error, not an empty success", () => {
   const p = album();
-  const none = { spreadIds: ["gone"], ppi: 100, bleed: false };
+  const none = { ...settings(p), spreadIds: ["gone"] };
   assert.deepEqual(ids(checkExport(p, none, all, {}).errors), ["no"]);
 });
 
@@ -125,6 +126,23 @@ test("what was agreed to ends with an edit, other settings or a new finding", ()
     checkExport(p, { ...settings(p), ppi: 150 }, all, {}),
     checkExport(p, { ...settings(p), bleed: true }, all, {}),
     checkExport(p, settings(p), new Set(["a-v1"]), {}),
+    checkExport(p, { ...settings(p), kind: "print" }, all, {}),
   ];
   for (const other of others) assert.notEqual(other.key, key);
+});
+
+test("for print, low resolution is measured against what is printed", () => {
+  const p = album();
+  // 6000 pixels over half a spread: 500 for every inch.
+  Object.assign(p.spreads[0].frames[0], {
+    x: 0,
+    y: 0,
+    width: 0.5,
+    height: 1 / 3,
+  });
+  p.spreads[0].frames[0].crop = { x: 0, y: 0, width: 1, height: 0.5 };
+  const low = (ppi: number) =>
+    checkExport(p, { ...settings(p, 0), kind: "print", ppi }, all, {}).warnings;
+  assert.deepEqual(low(500), []);
+  assert.equal(sumUp(p, low(501)), "1 low resolution (spread 1)");
 });

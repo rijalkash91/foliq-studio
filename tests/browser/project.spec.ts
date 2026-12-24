@@ -32,6 +32,25 @@ type Native = {
   /** Exports that were written, or offered and refused. */
   files: { name: string; bytes: number }[];
   cancelsFile: boolean;
+  /** The folder of a print export, until it is cancelled. */
+  folder: {
+    name: string;
+    done: boolean;
+    files: {
+      name: string;
+      text: string;
+      picture: {
+        size: number[];
+        ppi: number;
+        corner: number[];
+        mark: number[];
+      } | null;
+    }[];
+  } | null;
+  /** The disk is full after so many files. */
+  fullAfter: number;
+  untagged: string[];
+  cmyk: string[];
   copies: string[];
   target: string | null;
   failCopy: number;
@@ -86,6 +105,10 @@ test.beforeEach(async ({ page }) => {
           hold: false,
           files: [],
           cancelsFile: false,
+          folder: null,
+          fullAfter: -1,
+          untagged: [],
+          cmyk: [],
           copies: [],
           target: null,
           failCopy: 0,
@@ -193,6 +216,75 @@ test.beforeEach(async ({ page }) => {
         return done({ filename, bytes: 9, fingerprint: `sha-${data.id}` });
       }
       if (command === "remember_photos") return;
+      // What a photograph says about its colors; the start is enough.
+      if (command === "read_photo" && data.limit) {
+        const file = await fetch("/demo/together.jpg");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        if (state.untagged.includes(data.id))
+          // Turns the profile into an unknown note.
+          for (let at = 0; at < 4000; at++)
+            if (bytes[at] === 0xff && bytes[at + 1] === 0xe2)
+              bytes[at + 1] = 0xed;
+        if (state.cmyk.includes(data.id))
+          for (let at = 2; bytes[at] === 0xff;)
+            if (bytes[at + 1] === 0xc0 || bytes[at + 1] === 0xc2) {
+              bytes[at + 9] = 4;
+              break;
+            } else at += 2 + bytes[at + 2] * 256 + bytes[at + 3];
+        return bytes.buffer;
+      }
+      if (command === "begin_export") {
+        if (state.cancelsFile) return false;
+        state.folder = { name: data.name, files: [], done: false };
+        return done(true);
+      }
+      if (command === "export_page") {
+        const name = decodeURIComponent(options.headers["x-file-name"]);
+        if (state.fullAfter === state.folder!.files.length)
+          throw "The disk is full. The file was not saved.";
+        let picture = null;
+        if (name.endsWith(".jpg")) {
+          const image = await createImageBitmap(
+            new Blob([data], { type: "image/jpeg" }),
+          );
+          const canvas = new OffscreenCanvas(image.width, image.height);
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          const dot = (x: number, y: number) => [
+            ...context
+              .getImageData(
+                Math.floor(x * image.width),
+                Math.floor(y * image.height),
+                1,
+                1,
+              )
+              .data.slice(0, 3),
+          ];
+          picture = {
+            size: [image.width, image.height],
+            ppi: data[14] * 256 + data[15],
+            corner: dot(0.001, 0.001),
+            // Where proofs have their watermark.
+            mark: dot(0.99, 0.995),
+          };
+        }
+        state.folder!.files.push({
+          name,
+          picture,
+          text: picture ? "" : new TextDecoder().decode(data),
+        });
+        return done(undefined);
+      }
+      if (command === "finish_export") {
+        if (state.folder!.files.length !== data.files)
+          throw "pages are missing";
+        state.folder!.done = true;
+        return done(state.folder!.name);
+      }
+      if (command === "cancel_export") {
+        state.folder = null;
+        return done(undefined);
+      }
       if (command === "save_file") {
         const name = decodeURIComponent(options.headers["x-file-name"]);
         state.files.push({ name, bytes: data.length });
@@ -811,10 +903,8 @@ test("missing and changed photos are marked, block export and recover", async ({
   await expect(tiles.nth(1)).toContainText("Changed on disk");
   await expect(tiles.locator("img")).toHaveCount(0);
 
-  await page
-    .getByRole("button", { name: /^Export/ })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: /for Proof/ }).click();
   await expect(page.getByRole("dialog")).toContainText(
     "2 errors must be resolved",
   );
@@ -860,10 +950,8 @@ test("a photo that changes just before export is not exported", async ({
   page,
 }) => {
   await openLinked(page, allReady);
-  await page
-    .getByRole("button", { name: /^Export/ })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: /for Proof/ }).click();
   await setPhoto(page, "photo-2-v1", "changed");
   await page
     .getByRole("dialog")
@@ -892,10 +980,8 @@ const openForExport = async (page: Page, photos: Record<string, string>) => {
 };
 const openExport = async (page: Page) => {
   const { checks } = await native(page);
-  await page
-    .getByRole("button", { name: /^Export/ })
-    .first()
-    .click();
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: /for Proof/ }).click();
   // Opening the window looks at the photographs once.
   await expect
     .poll(async () => (await native(page)).checks)
@@ -989,6 +1075,151 @@ test("an export can be stopped and then saves nothing", async ({ page }) => {
     await expect(page.locator(".toast")).toContainText("Export stopped");
     expect((await native(page)).files).toEqual([]);
   }
+});
+
+const openPrint = async (page: Page) => {
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await page.getByRole("menuitem", { name: /for Print/ }).click();
+  await expect(page.locator(".export-check")).not.toContainText("Checking");
+};
+const printNow = (page: Page) =>
+  page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^Export( anyway)?$/ })
+    .click();
+
+test("print export writes every page in full size to a folder, without a watermark", async ({
+  page,
+}) => {
+  await openForExport(page, allReady);
+  await openPrint(page);
+  const check = page.locator(".export-check");
+  // The photos have 1600 pixels: too few for a page, and it says so first.
+  await expect(check).toContainText("Look at this before you print");
+  await expect(check).toContainText("3 low resolution (spread 1, 2)");
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: "Export anyway" }),
+  ).toBeEnabled();
+  await printNow(page);
+  await expect(page.locator(".toast")).toContainText(
+    /2 pages for print saved in “Foliq-Fixture album-R\d+-print”/,
+  );
+  const { folder } = await native(page);
+  expect(folder!.done).toBe(true);
+  expect(folder!.files.map((f) => f.name)).toEqual([
+    "001-opening.jpg",
+    "002-spread.jpg",
+    "export-report.json",
+  ]);
+  const [one, two, report] = folder!.files;
+  expect(one.picture).toMatchObject({ size: [3600, 3600], ppi: 300 });
+  expect(two.picture).toMatchObject({ size: [7200, 3600], ppi: 300 });
+  const { background } = (await stored(page)).spreads[1];
+  const color = [1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16));
+  for (const [i, value] of two.picture!.mark.entries())
+    expect(Math.abs(value - color[i])).toBeLessThan(4);
+  expect(JSON.parse(report.text)).toMatchObject({
+    type: "print",
+    ppi: 300,
+    certifiedByLab: false,
+    pages: [{ width: 3600 }, { width: 7200 }],
+  });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("the open spread is saved as one print file, with bleed and another resolution", async ({
+  page,
+}) => {
+  await openForExport(page, allReady);
+  await page.locator(".spread-thumb").nth(1).click();
+  await openPrint(page);
+  const dialog = page.getByRole("dialog");
+  const ppi = dialog.getByLabel("Resolution (PPI)");
+  await expect(ppi).toHaveValue("300");
+  for (const wrong of ["", "72", "300.5", "900"]) {
+    await ppi.fill(wrong);
+    await expect(dialog).toContainText("whole number from 150 to 600");
+    await expect(
+      dialog.getByRole("button", { name: /^Export/ }),
+    ).toBeDisabled();
+  }
+  await ppi.fill("600");
+  await expect(dialog).toContainText("Choose a lower resolution");
+  await ppi.fill("200");
+  await dialog.getByLabel("Export scope").selectOption("current");
+  await dialog.getByRole("checkbox").check();
+  await printNow(page);
+  await expect(page.locator(".toast")).toContainText("1 page for print saved");
+  const { files, folder } = await native(page);
+  expect(folder).toBeNull();
+  expect(files[0].name).toMatch(/-print\.jpg$/);
+});
+
+test("photos with colors that cannot be handled stop print, not a proof", async ({
+  page,
+}) => {
+  await openForExport(page, allReady);
+  await setNative(page, { cmyk: ["photo-1-v1"], untagged: ["photo-2-v1"] });
+  await openPrint(page);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("1 error must be resolved");
+  await expect(dialog).toContainText("is CMYK");
+  await expect(dialog.getByRole("button", { name: /^Export/ })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Review" }).click();
+  for (const found of ["CMYK photo", "No color profile"])
+    await expect(page.locator(".findings")).toContainText(found);
+  // It is on spread 2; the first page can be printed.
+  await view(page, /^Editor/);
+  await page.locator(".spread-thumb").first().click();
+  await openPrint(page);
+  await dialog.getByLabel("Export scope").selectOption("current");
+  await expect(
+    dialog.getByRole("button", { name: "Export anyway" }),
+  ).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await openExport(page);
+  await expect(dialog).toContainText("Ready for a screen proof");
+});
+
+test("a print export that fails or is stopped leaves no folder", async ({
+  page,
+}) => {
+  await openForExport(page, allReady);
+  await openPrint(page);
+  const toast = page.locator(".toast"),
+    busy = page.locator(".busy-indicator");
+  await setNative(page, { fullAfter: 1 });
+  await printNow(page);
+  await expect(toast).toContainText("The disk is full");
+  await expect(busy).toHaveCount(0);
+  expect((await native(page)).folder).toBeNull();
+
+  // Changed after the pages were written: right before the folder is named.
+  const { checks } = await native(page);
+  await setNative(page, {
+    fullAfter: -1,
+    changes: { check: checks + 2, version: "photo-2-v1" },
+  });
+  await printNow(page);
+  await expect(toast).toContainText("changed outside Foliq");
+  await expect(busy).toHaveCount(0);
+  expect((await native(page)).folder).toBeNull();
+  await setPhoto(page, "photo-2-v1", "ready");
+  await refocus(page);
+
+  await printNow(page);
+  await expect(busy).toContainText("Page 1 of 2");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(toast).toContainText("Export stopped");
+  await expect(busy).toHaveCount(0);
+  expect((await native(page)).folder).toBeNull();
+
+  // Giving up when asked for a folder says nothing and changes nothing.
+  await setNative(page, { cancelsFile: true });
+  await printNow(page);
+  await expect(busy).toHaveCount(0);
+  await expect(toast).not.toContainText("saved in");
+  await expect(page.getByRole("dialog")).toBeVisible();
 });
 
 test("a project that contains its originals keeps doing so", async ({

@@ -43,6 +43,7 @@ The project owner hasn't selected a source-code license yet. The demo photos car
 - Transactional IndexedDB autosave after 600 ms of inactivity, recovery on reload, and portable `.foliq` download/open including current original files, even when an autosave write fails.
 - Retouch refresh across all usages: matching proportions preserve crops; different proportions refit crops and require review. All prior original versions remain in local storage for undo. CSV includes every usage; filename list is unique.
 - Live preflight checks for missing stored originals, out-of-bounds geometry, fold crossings, effective PPI, empty spreads and retouch review. Findings navigate to their exact spread/frame.
+- **Export for Print** (Mac app): full-resolution sRGB JPEGs without a watermark, 300 PPI unless you choose otherwise, with optional bleed. Test on copies. Not lab-certified. Do not send production jobs without validation.
 - Watermarked JPEG screen proofs (72/100/150 PPI), whole-album ZIPs and a revision-specific report. Opening/closing pages export only the active single page.
 
 ## Shortcuts
@@ -64,7 +65,7 @@ Normal field and dialog keyboard navigation is preserved.
 
 ## Current boundaries
 
-This is an **editor alpha, not a print-pilot release**. Exported JPEGs are screen proofs: no ICC detection/conversion/embedding guarantee, physical bleed, PDF, TrimBox, lab profiles or final print output. Screen proofs can optionally include the project bleed using extended edge pixels. Color warnings remain visible. No print-readiness or crash-recovery certification is claimed.
+This is an **editor alpha, not a print-pilot release**. Print files are always sRGB and have not been checked against a test print or any lab; there is no PDF, TrimBox or lab profile. CMYK photos are refused. Screen proofs can optionally include the project bleed using extended edge pixels. No print-readiness or crash-recovery certification is claimed.
 
 Portable import supports Foliq Studio v1 projects. V4–V6 migration needs a representative portable fixture with cleared photo rights.
 
@@ -90,6 +91,7 @@ The native shell compiles and runs on Apple Silicon. **Save project** (⌘S) ask
 - `src/project.ts`: the desktop project file: save, save as and its last known state.
 - `src/save.ts`: native save dialog on desktop, browser download in the web demo.
 - `src/export.ts`: screen-proof rasterization and staged ZIP creation.
+- `src/print.ts`, `src/color.ts`, `src/jpeg.ts`: print pages, color profile checks, and JPEG resolution and profile.
 - `src/App.tsx`: editor UI; workspace/theme/selection stay outside the document.
 - `src-tauri/`: minimal Tauri desktop shell; native document/print services will replace browser adapters.
 - `tests/`: model/storage regression tests and real Chrome user journeys.
