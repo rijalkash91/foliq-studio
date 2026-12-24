@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { maxSpreads, planAutoDesign } from "../src/autodesign.ts";
 import {
   blankProject,
+  fitCrop,
   makeSpread,
   redo,
   revise,
   undo,
   validateProject,
+  zoomCrop,
 } from "../src/model.ts";
 import type { Asset, Project, Spread } from "../src/model.ts";
 
@@ -23,16 +25,19 @@ const photo = (i: number): Asset => ({
   fingerprint: `f${i}`,
   review: false,
 });
-/** e: empty, E: locked empty, f: with a photo, o/c: empty opening/closing, C: closing with a photo */
+/** e: empty, E: locked empty, f: full, 1/2: that many photos, L: locked with one, o/c: empty opening/closing, C: closing with a photo */
 function album(spec: string, photos = 20): Project {
   const p = blankProject();
   p.assets = Array.from({ length: photos }, (_, i) => photo(i));
   p.spreads = [...spec].map((kind, i): Spread => {
-    const full = "fC".includes(kind);
-    const spread = makeSpread(full ? [p.assets[19]] : [], p, `Spread ${i}`);
+    const spread = makeSpread(
+      p.assets.slice(16, 16 + ({ f: 3, 1: 1, 2: 2, L: 1, C: 1 }[kind] ?? 0)),
+      p,
+      `Spread ${i}`,
+    );
     return {
       ...spread,
-      locked: kind === "E",
+      locked: "EL".includes(kind),
       side:
         kind === "o" ? "opening" : "cC".includes(kind) ? "closing" : "spread",
       background: "#123456",
@@ -46,11 +51,12 @@ const design = (p: Project, count: number) => {
   assert.deepEqual(p, before, "the input is not changed");
   validateProject({ ...p, spreads: plan.spreads });
   // Each photo is placed exactly once, in album order.
-  const changed = plan.spreads.filter(
-    (s) => plan.filled.includes(s.id) || plan.added.includes(s.id),
-  );
+  const changed = plan.spreads.filter((s) => ![...p.spreads].includes(s));
   assert.deepEqual(
-    changed.flatMap((s) => s.frames.map((f) => f.assetId)),
+    changed.flatMap((s) => {
+      const before = p.spreads.find((old) => old.id === s.id)?.frames ?? [];
+      return s.frames.slice(before.length).map((f) => f.assetId);
+    }),
     p.assets.slice(0, count).map((a) => a.id),
   );
   // Everything else, and the order of the album, is the same.
@@ -60,7 +66,13 @@ const design = (p: Project, count: number) => {
     p.spreads.map((s) => s.id),
   );
   kept.forEach((s, i) => {
-    if (plan.filled.includes(s.id))
+    if (plan.continued === s.id) {
+      assert.deepEqual({ ...s, frames: [] }, { ...p.spreads[i], frames: [] });
+      p.spreads[i].frames.forEach((f, n) => {
+        assert.equal(s.frames[n].id, f.id);
+        assert.equal(s.frames[n].assetId, f.assetId);
+      });
+    } else if (plan.filled.includes(s.id))
       assert.deepEqual({ ...s, frames: [] }, p.spreads[i]);
     else assert.equal(s, p.spreads[i]);
   });
@@ -78,7 +90,8 @@ const design = (p: Project, count: number) => {
 
 test("two empty spreads and eight photos become 3 + 3 and one new spread of 2", () => {
   const { plan, counts } = design(album("fefe"), 8);
-  assert.deepEqual(counts, [1, 3, 1, 3, 2]);
+  assert.deepEqual(counts, [3, 3, 3, 3, 2]);
+  assert.equal(plan.continued, undefined);
   assert.equal(plan.filled.length, 2);
   assert.equal(plan.added.length, 1);
 });
@@ -91,17 +104,60 @@ test("empty spreads are used first and new ones are added only for the rest", ()
     ["eee", 9, [3, 3, 3]],
     ["eee", 10, [3, 3, 3, 1]],
     ["", 4, [3, 1]],
-    ["ff", 4, [1, 1, 3, 1]],
+    ["ff", 4, [3, 3, 3, 1]],
     ["EeE", 5, [0, 3, 0, 2]],
     ["o", 3, [1, 2]],
-    ["ofeC", 7, [1, 1, 3, 3, 1]],
-    ["fC", 4, [1, 3, 1, 1]],
-    ["fc", 4, [1, 3, 1]],
-    ["fec", 3, [1, 3, 0]],
+    ["ofeC", 7, [1, 3, 3, 3, 1]],
+    ["fC", 4, [3, 3, 1, 1]],
+    ["fc", 4, [3, 3, 1]],
+    ["fec", 3, [3, 3, 0]],
     ["c", 1, [1]],
     ["c", 3, [2, 1]],
   ] as [string, number, number[]][])
     assert.deepEqual(design(album(spec), count).counts, expected, spec);
+});
+
+test("the last spread is continued before a new one is started", () => {
+  for (const [spec, count, expected] of [
+    // The owner's album: opening page, a full spread and one leftover photo.
+    ["of1", 8, [0, 3, 3, 3, 3]],
+    ["f1", 1, [3, 2]],
+    ["f2", 1, [3, 3]],
+    ["f2", 5, [3, 3, 3, 1]],
+    ["f1C", 4, [3, 3, 2, 1]],
+    ["1ee", 4, [3, 2, 0]],
+    ["e1", 4, [3, 2]],
+    // Only the last one, and never a locked one or a single page.
+    ["1f", 2, [1, 3, 2]],
+    ["fL", 2, [3, 1, 2]],
+    ["C", 2, [2, 1]],
+  ] as [string, number, number[]][]) {
+    const p = album(spec);
+    if (spec[0] === "o") p.spreads[0].locked = true;
+    assert.deepEqual(design(p, count).counts, expected, spec);
+  }
+  const p = album("f1");
+  assert.equal(design(p, 1).plan.continued, p.spreads[1].id);
+});
+
+test("a photo is not put twice on the last spread", () => {
+  const p = album("f1");
+  const plan = planAutoDesign(p, p.assets.slice(16, 18))!;
+  assert.equal(plan.continued, undefined);
+  assert.deepEqual(
+    plan.spreads.map((s) => s.frames.length),
+    [3, 1, 2],
+  );
+});
+
+test("continuing keeps the zoom and focus of the photo already there", () => {
+  const p = album("1");
+  const frame = p.spreads[0].frames[0];
+  frame.crop = zoomCrop(p.assets[16], frame, p, 2);
+  const zoom = (f: typeof frame) =>
+    fitCrop(p.assets[16], f, p).width / f.crop.width;
+  const after = design(p, 2).plan.spreads[0].frames[0];
+  assert.ok(Math.abs(zoom(after) - 2) < 1e-9);
 });
 
 test("no photos change nothing", () => {
@@ -115,9 +171,9 @@ test("no photos change nothing", () => {
 
 test("a photo that is already placed keeps its other place", () => {
   const p = album("fe");
-  const plan = planAutoDesign(p, [p.assets[19]])!;
+  const plan = planAutoDesign(p, [p.assets[16]])!;
   assert.equal(plan.spreads[0], p.spreads[0]);
-  assert.equal(plan.spreads[1].frames[0].assetId, "p19");
+  assert.equal(plan.spreads[1].frames[0].assetId, "p16");
 });
 
 test("one undo and redo cover the whole design", () => {

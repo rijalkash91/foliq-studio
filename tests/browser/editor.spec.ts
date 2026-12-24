@@ -746,3 +746,32 @@ test("changing a full spread to an opening page keeps its first photo, with exac
   await page.waitForTimeout(900);
   expect(await revision()).toBe(saved);
 });
+
+test("a second Auto design continues on the last spread", async ({ page }) => {
+  const dock = page.getByRole("group", { name: "Layout controls" });
+  const counts = () =>
+    page
+      .locator(".spread-thumb")
+      .evaluateAll((all) =>
+        all.map((t) => t.querySelectorAll(".photo-frame").length),
+      );
+  const before = await counts();
+  const design = async (tiles: number[]) => {
+    for (const tile of tiles)
+      await page.locator(".asset-tile").nth(tile).click();
+    await dock.getByRole("button", { name: "Auto design" }).click();
+  };
+  await design([0]);
+  const started = [...before.slice(0, -1), 1, before.at(-1)];
+  expect(await counts()).toEqual(started);
+  await design([1, 2, 3]);
+  await expect(page.locator(".toast")).toContainText(
+    "3 photos placed: last spread continued, 1 new spread added.",
+  );
+  await expect(page.locator(".spread-navigation strong")).toContainText(
+    "06 / 8",
+  );
+  expect(await counts()).toEqual([...before.slice(0, -1), 3, 1, before.at(-1)]);
+  await page.getByRole("button", { name: "Undo · ⌘Z" }).click();
+  expect(await counts()).toEqual(started);
+});

@@ -1560,16 +1560,16 @@ export default function App() {
       );
       return;
     }
-    const { spreads, filled, added } = plan;
+    const { spreads, continued, filled, added } = plan;
+    const changed = [continued, ...filled, ...added];
     change({ ...project, spreads });
-    navigate(
-      spreads.find((s) => filled.includes(s.id) || added.includes(s.id))!.id,
-    );
+    navigate(spreads.find((s) => changed.includes(s.id))!.id);
     setSelectedAssets([]);
     const plural = (n: number, word: string) =>
       `${n} ${word}${n > 1 ? "s" : ""}`;
     notify(
       `${plural(available.length, "photo")} placed: ${[
+        continued && "last spread continued",
         filled.length && `${plural(filled.length, "empty spread")} filled`,
         added.length && `${plural(added.length, "new spread")} added`,
       ]
@@ -1883,7 +1883,7 @@ export default function App() {
         <span className="dock-divider" />
         <button
           className="toolbar-text"
-          title="Fill empty spreads with the selected or unused photos, then add new ones. Locked spreads are kept."
+          title="Continue the last spread and fill empty ones with the selected or unused photos, then add new spreads. Locked spreads are kept."
           onClick={autoDesign}
           disabled={preview || !!busy}
         >
