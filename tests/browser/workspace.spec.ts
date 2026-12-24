@@ -442,3 +442,81 @@ test("light and dark text and enabled control tokens meet the specified contrast
     expect(values.control).toBeGreaterThanOrEqual(3);
   }
 });
+
+test("Focus returns to the workspace it came from, by Tab, button and after a reload", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  const app = page.locator(".app");
+  const stage = page.locator(".canvas-stage");
+  const toggle = page.getByRole("button", { name: "Toggle focus workspace" });
+  for (const mode of ["Studio", "Essentials"]) {
+    const name = new RegExp(`workspace-${mode.toLowerCase()}`);
+    await choose(page, mode);
+    await stage.focus();
+    await page.keyboard.press("Tab");
+    await expect(app).toHaveClass(/workspace-focus/);
+    await stage.focus();
+    await page.keyboard.press("Tab");
+    await expect(app).toHaveClass(name);
+    await toggle.click();
+    await expect(app).toHaveClass(/workspace-focus/);
+    await toggle.click();
+    await expect(app).toHaveClass(name);
+    await choose(page, "Focus");
+    await page.reload();
+    await expect(app).toHaveClass(/workspace-focus/);
+    await toggle.click();
+    await expect(app).toHaveClass(name);
+  }
+  // Shift+Tab moves the keyboard focus as everywhere else.
+  await stage.focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(app).toHaveClass(/workspace-essentials/);
+  await expect(stage).not.toBeFocused();
+  await page.waitForTimeout(900);
+  expect(await snapshot(page)).toEqual(before);
+});
+
+test("Escape, Select All and Delete work right after switching workspace, and key combinations are left alone", async ({
+  page,
+}) => {
+  const paper = page.locator('[data-testid="active-paper"]');
+  const chosen = page.locator(".asset-tile.chosen");
+  await paper.locator(".photo-frame").first().click();
+  await page.locator(".asset-tile").first().click();
+  await choose(page, "Studio");
+  await page.keyboard.press("Escape");
+  await expect(paper.locator(".photo-frame.selected")).toHaveCount(0);
+  await expect(chosen).toHaveCount(0);
+  // An open menu still takes Escape for itself.
+  await paper.locator(".photo-frame").first().click();
+  await page.getByRole("button", { name: /^Workspace:/ }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(paper.locator(".photo-frame.selected")).toHaveCount(1);
+
+  const before = await snapshot(page);
+  await page.locator(".canvas-stage").focus();
+  for (const key of ["Alt+ArrowDown", "Control+ArrowDown", "Alt+ArrowRight"])
+    await page.keyboard.press(key);
+  await expect(page.locator(".spread-navigation")).toContainText("Spread 02");
+  await page.waitForTimeout(900);
+  expect(await snapshot(page)).toEqual(before);
+
+  await choose(page, "Essentials");
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(chosen).toHaveCount(8);
+  const count = await paper.locator(".photo-frame").count();
+  await page.keyboard.press("Delete");
+  await expect(paper.locator(".photo-frame")).toHaveCount(count - 1);
+});
+
+test("Help lists the shortcuts of this version", async ({ page }) => {
+  await page.getByRole("button", { name: "Help and storage" }).click();
+  const help = page.getByRole("dialog");
+  await expect(help).toContainText("Keyboard shortcuts");
+  await expect(help).toContainText("Download backup");
+  // New and Open have no shortcut in the browser.
+  await expect(help).not.toContainText("New project");
+});

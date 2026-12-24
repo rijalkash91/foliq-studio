@@ -2135,3 +2135,28 @@ select:focus-visible {
   font-weight: 600;
   white-space: nowrap;
 }
+.shortcut-heading {
+  margin: 20px 0 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.shortcuts {
+  margin: 0 0 18px;
+  font-size: 12px;
+}
+.shortcuts div {
+  display: flex;
+  gap: 14px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.shortcuts dt {
+  flex: 0 0 104px;
+  color: var(--text);
+  font-weight: 600;
+}
+.shortcuts dd {
+  margin: 0;
+  color: var(--muted);
+}

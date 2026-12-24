@@ -32,7 +32,8 @@ export default function WorkspacePicker({
       className="workspace-picker"
       ref={root}
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        // A closed menu leaves the key to the editor.
+        if (open && e.key === "Escape") {
           e.stopPropagation();
           setOpen(false);
           trigger.current?.focus();

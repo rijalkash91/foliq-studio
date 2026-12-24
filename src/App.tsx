@@ -127,6 +127,28 @@ type Modal =
   | "convert"
   | "projects"
   | null;
+const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
+const withCommand = (key: string, shift = false) =>
+  mac ? `${shift ? "⇧" : ""}⌘${key}` : `Ctrl+${shift ? "Shift+" : ""}${key}`;
+/** Shown in Help. List only what the keyboard handler really does. */
+const shortcuts: [string, string][] = [
+  ...(desktop
+    ? ([
+        [withCommand("N"), "New project"],
+        [withCommand("O"), "Open project"],
+        [withCommand("S"), "Save project"],
+        [withCommand("S", true), "Save as"],
+      ] as [string, string][])
+    : ([[withCommand("S"), "Download backup"]] as [string, string][])),
+  [withCommand("Z"), "Undo"],
+  [withCommand("Z", true), "Redo"],
+  [withCommand("A"), "Select all photos shown in the library"],
+  ["Delete", "Remove the selected photo from the spread"],
+  ["← →", "Previous or next spread"],
+  ["↑ ↓", "Previous or next layout"],
+  ["Tab", "Focus and back, from the canvas"],
+  ["Esc", "Clear the selection or leave Preview"],
+];
 /** What happens once unsaved work is settled. */
 type Switch = "new" | "open" | "quit" | RecentProject;
 type OpenedAlbum = Awaited<ReturnType<typeof parsePortable>> & {
@@ -490,6 +512,12 @@ export default function App() {
     [workspace, setWorkspace] = useState<Workspace>(
       () =>
         (localStorage.getItem("foliq-workspace") as Workspace) || "essentials",
+    ),
+    /** Where Focus returns to, also after a restart. */
+    beforeFocus = useRef<Workspace>(
+      localStorage.getItem("foliq-before-focus") === "studio"
+        ? "studio"
+        : "essentials",
     );
   const [theme, setTheme] = useState(
       () => localStorage.getItem("foliq-theme") || "light",
@@ -726,6 +754,8 @@ export default function App() {
     setSaveState("Saving changes…");
     setSnapshot(next);
   }
+  const toggleFocus = () =>
+    setWorkspace(workspace === "focus" ? beforeFocus.current : "focus");
   const closeModal = useCallback(() => setModal(null), []);
   const cancelSwitch = useCallback(() => {
     // Leaving mid-save would still switch once the save completes.
@@ -789,6 +819,9 @@ export default function App() {
   }, [theme]);
   useEffect(() => {
     localStorage.setItem("foliq-workspace", workspace);
+    if (workspace === "focus") return;
+    beforeFocus.current = workspace;
+    localStorage.setItem("foliq-before-focus", workspace);
   }, [workspace]);
   useEffect(() => {
     if (!ready) return;
@@ -908,9 +941,12 @@ export default function App() {
         return;
       }
       if (view !== "editor") return;
-      // The photo library, or no particular place. The canvas is neither.
       const inLibrary = !!library.current?.contains(target);
-      const forLibrary = inLibrary || target === document.body;
+      // The header keeps the focus after its controls are used, for example the
+      // workspace menu. In Safari and the Mac app that is mostly the body.
+      const nowhere =
+        target === document.body || !!target.closest(".app-header");
+      const forLibrary = inLibrary || nowhere;
       if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
@@ -926,8 +962,7 @@ export default function App() {
       if (e.key === "Delete" || e.key === "Backspace") {
         if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !frame) return;
         // Only the canvas; a selected frame is not what the other panels show.
-        if (!target.closest(".canvas-stage") && target !== document.body)
-          return;
+        if (!target.closest(".canvas-stage") && !nowhere) return;
         // Keyboard focus can be on another frame than the selected one.
         const focused = target.closest(".photo-frame");
         if (focused && !focused.classList.contains("selected")) return;
@@ -935,6 +970,8 @@ export default function App() {
         removeFrame(frame.id);
         return;
       }
+      // The keys below are plain keys; combinations belong to the system.
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const i = project.spreads.findIndex((s) => s.id === active?.id);
@@ -958,10 +995,11 @@ export default function App() {
       }
       if (
         e.key === "Tab" &&
+        !e.shiftKey &&
         (target.closest(".canvas-stage") || target === document.body)
       ) {
         e.preventDefault();
-        setWorkspace(workspace === "focus" ? "essentials" : "focus");
+        if (!e.repeat) toggleFocus();
       }
       if (e.key === "Escape") {
         if (forLibrary && !preview) setSelectedAssets([]);
@@ -2319,10 +2357,7 @@ export default function App() {
                       {buttonIcon(
                         <Maximize size={17} />,
                         "Toggle focus workspace",
-                        () =>
-                          setWorkspace(
-                            workspace === "focus" ? "essentials" : "focus",
-                          ),
+                        () => toggleFocus(),
                       )}
                     </div>
                   </div>
@@ -3706,6 +3741,15 @@ export default function App() {
                     : "Browser data can be cleared by your browser or operating system. Download portable backups regularly. The native desktop shell is scaffolded; native storage, legacy migration and print color management are still in development."}
                 </p>
               </div>
+              <h3 className="shortcut-heading">Keyboard shortcuts</h3>
+              <dl className="shortcuts">
+                {shortcuts.map(([keys, action]) => (
+                  <div key={keys}>
+                    <dt>{keys}</dt>
+                    <dd>{action}</dd>
+                  </div>
+                ))}
+              </dl>
               <p className="helper">
                 Sample wedding photographs: Unsplash. Demo photos are bundled
                 locally; the editor makes no cloud uploads.

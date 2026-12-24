@@ -47,15 +47,18 @@ The project owner hasn't selected a source-code license yet. The demo photos car
 
 ## Shortcuts
 
-| Shortcut                 | Action                        |
-| ------------------------ | ----------------------------- |
-| ⌘/Ctrl Z                 | Undo                          |
-| ⇧⌘/Ctrl Z                | Redo                          |
-| ⌘/Ctrl S                 | Download portable backup      |
-| ← / →                    | Previous / next spread        |
-| ↑ / ↓                    | Previous / next layout        |
-| Tab, with canvas focused | Toggle Focus workspace        |
-| Escape                   | Close dialog or leave preview |
+| Shortcut                 | Action                                             |
+| ------------------------ | -------------------------------------------------- |
+| ⌘/Ctrl Z                 | Undo                                               |
+| ⇧⌘/Ctrl Z                | Redo                                               |
+| ⌘/Ctrl S                 | Save project; in the browser, download a backup    |
+| ⇧⌘S, ⌘N, ⌘O (desktop)    | Save as, New project, Open project                 |
+| ⌘/Ctrl A                 | Select all photos shown in the library             |
+| Delete / Backspace       | Remove the selected photo from the spread          |
+| ← / →                    | Previous / next spread                             |
+| ↑ / ↓                    | Previous / next layout                             |
+| Tab, with canvas focused | Focus workspace, and back to the previous one      |
+| Escape                   | Close dialog, clear the selection or leave preview |
 
 Normal field and dialog keyboard navigation is preserved.
 
