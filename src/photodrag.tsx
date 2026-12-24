@@ -4,12 +4,17 @@ import type { PointerEvent } from "react";
 /** Where a photo is dropped: a spread, and a frame when it is over one. */
 export type DropPlace = { spreadId?: string; frameId?: string };
 
-type Target = { element: Element; place: DropPlace };
+type Target = {
+  element: Element;
+  place: DropPlace;
+  /** It cannot go here, so the place is not shown as one. */
+  refused?: boolean;
+};
 
 const distance = 5;
 
 /** The open spread, one of its frames or a spread in the spread panel. */
-function placeAt(x: number, y: number): Target | null | undefined {
+export function placeAt(x: number, y: number): Target | null | undefined {
   const under = document.elementFromPoint(x, y);
   const canvas = under?.closest(".album-canvas.interactive");
   if (canvas) {
@@ -20,22 +25,38 @@ function placeAt(x: number, y: number): Target | null | undefined {
   return thumb && { element: thumb, place: { spreadId: thumb.dataset.id } };
 }
 
-/** Only a photo of the open spread, for the photos that are already on it. */
-export function photoAt(x: number, y: number): Target | null | undefined {
-  const element = document
-    .elementFromPoint(x, y)
-    ?.closest<HTMLElement>(".album-canvas.interactive .photo-frame");
-  return element && { element, place: { frameId: element.dataset.id } };
+/** Scrolls the spread panel when the pointer is near one of its ends. */
+function scrollSpreads(x: number, y: number) {
+  const list = document.querySelector(".spread-list");
+  const box = list?.getBoundingClientRect();
+  if (!list || !box?.width || !box.height) return;
+  if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
+  const edge = 45,
+    step = 9;
+  const by = (at: number, from: number, to: number) =>
+    at - from < edge ? -step : to - at < edge ? step : 0;
+  // Along the panel only; the other way it can overflow by a few pixels.
+  if (
+    list.scrollWidth - list.clientWidth >
+    list.scrollHeight - list.clientHeight
+  )
+    list.scrollLeft += by(x, box.left, box.right);
+  else list.scrollTop += by(y, box.top, box.bottom);
 }
 
 /**
- * Drags photos of the library or the spread with the pointer. The drag and drop of the system
- * is not used: the web view of the Mac app keeps its drops for files.
+ * Drags photos of the library or the spread with the pointer. The drag and drop
+ * of the system is not used: the web view of the Mac app keeps its drops for
+ * files.
  */
 export function usePhotoDrag(
   /** Without a place when the photo is dropped where it cannot go. */
   onDrop: (id: string, place?: DropPlace) => void,
-  find = placeAt,
+  find: (
+    x: number,
+    y: number,
+    id: string,
+  ) => Target | null | undefined = placeAt,
 ) {
   const [ghost, setGhost] = useState<{
     x: number;
@@ -66,6 +87,17 @@ export function usePhotoDrag(
       next?.element.classList.add("drop-target");
       target = next;
     };
+    let at = from;
+    const look = () => {
+      const next = find(at.x, at.y, photo.id);
+      aim(next?.refused ? undefined : next);
+    };
+    // Also while the pointer rests at the end of the panel.
+    const scrolling = setInterval(() => {
+      if (!dragging || cancelled) return;
+      scrollSpreads(at.x, at.y);
+      look();
+    }, 16);
     const hide = () => {
       aim(undefined);
       setGhost(null);
@@ -73,6 +105,7 @@ export function usePhotoDrag(
     };
     const end = () => {
       hide();
+      clearInterval(scrolling);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", end);
@@ -90,13 +123,14 @@ export function usePhotoDrag(
       dragging = true;
       document.body.classList.add("dragging-photo");
       setGhost({ x: e.clientX, y: e.clientY, ...photo });
-      const next = find(e.clientX, e.clientY);
-      // Its own frame is no target for a photo of the spread.
-      aim(next?.place.frameId === photo.id ? undefined : next);
+      at = { x: e.clientX, y: e.clientY };
+      look();
     };
     const up = (e: globalThis.PointerEvent) => {
       const dropped = dragging && !cancelled;
-      const place = dropped ? find(e.clientX, e.clientY)?.place : undefined;
+      const place = dropped
+        ? find(e.clientX, e.clientY, photo.id)?.place
+        : undefined;
       if (dragging) {
         // The click that ends a drag selects nothing.
         const ignore = (click: MouseEvent) => {

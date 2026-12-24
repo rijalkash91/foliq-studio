@@ -62,13 +62,23 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## DEV-015 Move a photo to another spread
+
+- The same grip, dropped on a spread in the spread panel, moves the photo there. **Move to spread** in Photo settings does the same without dragging. Dropping on a photo of the open spread still swaps (DEV-014).
+- `src/move.ts`: the photo keeps its frame ID, zoom and focus and comes last on the other spread; with **Best fit** photos may then change places. Both spreads get their best layout, and `layoutBases` is set for both, like Auto design. All other spreads stay the same objects.
+- A spread that loses its last photo stays, empty. A photo that is on the other spread already is there twice, because placements are moved, not photos of the library.
+- Full (8) and locked spreads are not highlighted, and a drop there says why. The spread itself is no target.
+- The open spread stays open after a move, unlike after adding from the library, so several photos can be moved one after the other.
+- While dragging, the spread panel scrolls when the pointer is near its end. The message at the bottom and the contextual inspector fade and let the drop through; the message covered the spreads.
+- Focus has no spread panel, so photos can only be swapped there. The Storyboard is no target either. There is no copy instead of move.
+
 ## DEV-014 Swap photos within a spread
 
 - A grip appears on a photo under the pointer and on the selected one. Dragged onto another photo of the spread, the two change places. Dragging the photo itself still moves its crop.
 - `src/swap.ts`: the places stay, frame IDs travel with their photos, and the order in `frames` changes too, like Sort. The crop stays exactly the same in a frame of the same shape; otherwise zoom and focus are kept as far as they fit, and a message says to check the crops.
 - Option (Alt) and an arrow key swap the selected photo with the one beside it. They work wherever the focus is, except in fields, menus and dialogs. When there is nothing to swap, a message says why: no photo selected on the spread, none on that side, or a locked spread.
 - Pressing the grip takes the focus away from a field, for example the photo search. Before that the field kept the keys and the swap did not happen.
-- Escape, the photo's own frame, an empty area and another spread change nothing. A locked spread and Preview show no grip. Moving photos to another spread is DEV-015.
+- Escape, the photo's own frame and an empty area change nothing. A locked spread and Preview show no grip.
 - The Photo settings panel in Essentials lies over the right page, so during a drag it fades and lets the drop through.
 - The grip prevents the default of `mousedown`. Without that WebKit selected text along the way and the swap did not happen in the Mac app, while every Chrome test passed.
 - Choosing another layout with **Best fit** can move swapped photos again; keeping a manual choice is DEV-007.

@@ -114,11 +114,9 @@ test("a cancelled drag, another place and a locked spread change nothing", async
   await page.mouse.up();
   await expect(page.locator(".toast")).toHaveCount(0);
 
-  // Another spread is no target here, and Foliq says what is.
+  // The header is no target, and Foliq says what is.
   await take(page, a.id);
-  await page.mouse.move(...(await centre(page, ".spread-thumb >> nth=0")), {
-    steps: 4,
-  });
+  await page.mouse.move(...(await centre(page, ".app-header")), { steps: 4 });
   await expect(page.locator(".drop-target")).toHaveCount(0);
   await page.mouse.up();
   await expect(page.locator(".toast")).toContainText("on another photo");
@@ -234,4 +232,169 @@ test("the keys work after the search field, also when the grip is clicked", asyn
   await page.keyboard.press("Alt+ArrowRight");
   await expect(page.locator(".toast")).toContainText("Photos swapped");
   await expect(page.locator(frame(a.id))).toHaveClass(/selected/);
+});
+
+const thumb = (n: number) => `.spread-thumb >> nth=${n}`;
+const ids = (project: any, n: number) =>
+  project.spreads[n].frames.map((f: any) => f.id).sort();
+/** A spread, other than the open one, that can take a photo. */
+const roomOn = (project: any, n: number) => {
+  const to = project.spreads.findIndex(
+    (s: any, i: number) => i !== n && !s.locked && s.frames.length < 8,
+  );
+  expect(to).toBeGreaterThanOrEqual(0);
+  return to;
+};
+
+for (const name of ["Essentials", "Studio"])
+  test(`${name}: the grip moves a photo to another spread, as one step`, async ({
+    page,
+  }) => {
+    const n = await open(page);
+    await choose(page, name);
+    await saved(page);
+    const before = await stored(page);
+    const to = roomOn(before, n);
+    const [a] = before.spreads[n].frames;
+    await take(page, a.id);
+    await page.mouse.move(...(await centre(page, thumb(to))), { steps: 6 });
+    await expect(page.locator(".drop-target")).toHaveAttribute(
+      "data-id",
+      before.spreads[to].id,
+    );
+    await page.mouse.up();
+    await expect(page.locator(".toast")).toContainText(
+      `moved to spread ${String(to + 1).padStart(2, "0")}`,
+    );
+    await saved(page);
+    const after = await stored(page);
+    expect(after.revision).toBe(before.revision + 1);
+    expect(after.assets).toEqual(before.assets);
+    expect(ids(after, n)).toEqual(
+      ids(before, n).filter((id: string) => id !== a.id),
+    );
+    expect(ids(after, to)).toEqual([...ids(before, to), a.id].sort());
+    after.spreads.forEach((s: any, i: number) => {
+      if (i !== n && i !== to) expect(s).toEqual(before.spreads[i]);
+    });
+    // The open spread stays open, so more photos can follow.
+    await expect(page.locator(thumb(n))).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await page.keyboard.press("ControlOrMeta+z");
+    await saved(page);
+    expect((await stored(page)).spreads).toEqual(before.spreads);
+    await page.keyboard.press("ControlOrMeta+Shift+z");
+    await saved(page);
+    await page.reload();
+    await saved(page);
+    expect((await stored(page)).spreads).toEqual(after.spreads);
+  });
+
+test("Move to spread in Photo settings, until the spread is empty", async ({
+  page,
+}) => {
+  const n = await open(page);
+  await choose(page, "Essentials");
+  const before = await stored(page);
+  const to = roomOn(before, n);
+  const list = page.getByLabel("Move to spread");
+  for (const f of before.spreads[n].frames) {
+    await page.locator(frame(f.id)).click({ position: { x: 40, y: 50 } });
+    await list.selectOption(before.spreads[to].id);
+    await expect(page.locator(".toast")).toContainText("Photo moved");
+    await expect(page.locator(".inspector.contextual")).toHaveCount(0);
+  }
+  await expect(page.locator(".toast")).toContainText("empty now");
+  await saved(page);
+  const after = await stored(page);
+  expect(after.spreads).toHaveLength(before.spreads.length);
+  expect(ids(after, n)).toEqual([]);
+  expect(after.revision).toBe(
+    before.revision + before.spreads[n].frames.length,
+  );
+  // An empty spread takes a photo back, also when it is its only grip.
+  await page.locator(thumb(to)).click();
+  await take(page, before.spreads[n].frames[0].id);
+  await page.mouse.move(...(await centre(page, thumb(n))), { steps: 6 });
+  await page.mouse.up();
+  await saved(page);
+  expect(ids(await stored(page), n)).toEqual([before.spreads[n].frames[0].id]);
+});
+
+test("full and locked spreads refuse a photo and say why", async ({ page }) => {
+  const n = await open(page);
+  let project = await stored(page);
+  const to = roomOn(project, n);
+  // Fill one spread, with the photos of the library.
+  await page.locator(thumb(to)).click();
+  await page.locator(".asset-tile").first().click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.getByRole("button", { name: "Add to spread" }).click();
+  await page.keyboard.press("Escape");
+  await page.locator(thumb(n)).click();
+  await saved(page);
+  project = await stored(page);
+  expect(project.spreads[to].frames).toHaveLength(8);
+  const [a] = project.spreads[n].frames;
+  const drop = async () => {
+    await take(page, a.id);
+    await page.mouse.move(...(await centre(page, thumb(to))), { steps: 6 });
+    await expect(page.locator(".drag-ghost")).toBeVisible();
+    await expect(page.locator(".drop-target")).toHaveCount(0);
+    await page.mouse.up();
+  };
+  await drop();
+  await expect(page.locator(".toast")).toContainText("is full");
+  await page.locator(frame(a.id)).click({ position: { x: 40, y: 50 } });
+  await expect(
+    page.locator(`option[value="${project.spreads[to].id}"]`),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  await page.locator(thumb(to)).click();
+  await choose(page, "Studio");
+  await page.getByRole("button", { name: "Lock spread", exact: true }).click();
+  await page.locator(thumb(n)).click();
+  await saved(page);
+  const { revision } = await stored(page);
+  await drop();
+  await expect(page.locator(".toast")).toContainText("is locked");
+  // Its own thumbnail is where it already is.
+  await take(page, a.id);
+  await page.mouse.move(...(await centre(page, thumb(n))), { steps: 6 });
+  await expect(page.locator(".drop-target")).toHaveCount(0);
+  await page.mouse.up();
+  await saved(page);
+  expect((await stored(page)).revision).toBe(revision);
+});
+
+test("the spread panel scrolls while a photo is held at its end", async ({
+  page,
+}) => {
+  const add = page.getByRole("button", { name: "Add spread" });
+  for (let i = 0; i < 14; i++) await add.click();
+  const n = await open(page);
+  await choose(page, "Essentials");
+  const list = page.locator(".spread-list");
+  await list.evaluate((el) => (el.scrollLeft = 0));
+  const before = await stored(page);
+  const [a] = before.spreads[n].frames;
+  const box = (await list.boundingBox())!;
+  await take(page, a.id);
+  await page.mouse.move(box.x + box.width - 12, box.y + 40, { steps: 6 });
+  await expect
+    .poll(() =>
+      list.evaluate(
+        (el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2,
+      ),
+    )
+    .toBe(true);
+  const last = page.locator(".spread-thumb").last();
+  const at = (await last.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + 30, { steps: 3 });
+  await expect(last).toHaveClass(/drop-target/);
+  await page.mouse.up();
+  await expect(last.locator(".photo-frame")).toHaveCount(1);
 });

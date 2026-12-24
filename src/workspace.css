@@ -1001,8 +1001,9 @@ select:focus-visible {
   user-select: none;
   -webkit-user-select: none;
 }
-/* It lies over the right page, where a photo can be dropped. */
-.dragging-photo .app .inspector.contextual {
+/* They lie over the right page and the spread panel, where a photo can go. */
+.dragging-photo .app .inspector.contextual,
+.dragging-photo .toast {
   opacity: 0.12;
   pointer-events: none;
 }

@@ -118,7 +118,8 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
-import { photoAt, usePhotoDrag } from "./photodrag";
+import { placeAt, usePhotoDrag } from "./photodrag";
+import { movePhoto, refusal } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
 import { arrange, placesKey, rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
@@ -427,27 +428,29 @@ function AlbumCanvas({
             ) : (
               <div className="missing-image">Missing asset</div>
             )}
-            {interactive && onGrip && spread.frames.length > 1 && (
-              <span
-                className="photo-grip"
-                aria-hidden
-                title={`Drag onto another photo to swap them${mac ? " · ⌥ and an arrow key" : " · Alt and an arrow key"}`}
-                onPointerDown={(e) => {
-                  // The photo itself moves its crop.
-                  e.stopPropagation();
-                  onGrip(e, f);
-                }}
-                // Otherwise WebKit selects text along the way and ends the drag.
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  // That also keeps the focus, and a field would keep the keys.
-                  (document.activeElement as HTMLElement | null)?.blur();
-                }}
-                onClick={() => onSelect?.(f.id)}
-              >
-                <Move size={15} />
-              </span>
-            )}
+            {interactive &&
+              onGrip &&
+              (spread.frames.length > 1 || project.spreads.length > 1) && (
+                <span
+                  className="photo-grip"
+                  aria-hidden
+                  title={`Drag onto another photo to swap them (${mac ? "⌥" : "Alt"} and an arrow key), or onto another spread to move it`}
+                  onPointerDown={(e) => {
+                    // The photo itself moves its crop.
+                    e.stopPropagation();
+                    onGrip(e, f);
+                  }}
+                  // Otherwise WebKit selects text along the way and ends the drag.
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    // That also keeps the focus, and a field would keep the keys.
+                    (document.activeElement as HTMLElement | null)?.blur();
+                  }}
+                  onClick={() => onSelect?.(f.id)}
+                >
+                  <Move size={15} />
+                </span>
+              )}
           </div>
         );
       })}
@@ -1732,11 +1735,59 @@ export default function App() {
       }`,
     );
   }
-  const placedDrag = usePhotoDrag((id, place) => {
-    if (!place?.frameId)
-      notify("Drop a photo on another photo in this spread to swap them.");
-    else swapWith(id, place.frameId);
-  }, photoAt);
+  const spreadNumber = (id: string) =>
+    String(project.spreads.findIndex((s) => s.id === id) + 1).padStart(2, "0");
+  /** Moves a photo of the open spread to another one, as one step. */
+  function moveToSpread(id: string, targetId: string) {
+    const target = project.spreads.find((s) => s.id === targetId);
+    if (!active || preview || !target || target.id === active.id) return;
+    const refused = refusal(target);
+    if (active.locked || refused) {
+      notify(
+        active.locked
+          ? "This spread is locked. Unlock it to move photos."
+          : refused === "locked"
+            ? `Spread ${spreadNumber(targetId)} is locked. Unlock it to move photos there.`
+            : `Spread ${spreadNumber(targetId)} is full. A spread holds up to 8 photos.`,
+      );
+      return;
+    }
+    const moved = movePhoto(project, id, targetId, arrangement);
+    if (!moved) return;
+    for (const [spread, base] of moved.bases)
+      layoutBases.current.set(spread, base);
+    change({ ...project, spreads: moved.spreads });
+    if (selectedFrame === id) setSelectedFrame("");
+    notify(
+      `Photo moved to spread ${spreadNumber(targetId)}.${
+        active.frames.length === 1 ? " This spread is empty now." : ""
+      } One undo brings it back.`,
+    );
+  }
+  const placedDrag = usePhotoDrag(
+    (id, place) => {
+      if (place?.frameId) swapWith(id, place.frameId);
+      else if (place?.spreadId) moveToSpread(id, place.spreadId);
+      else
+        notify(
+          workspace === "focus"
+            ? "Drop a photo on another photo in this spread to swap them."
+            : "Drop a photo on another photo to swap them, or on another spread to move it.",
+        );
+    },
+    (x, y, id) => {
+      const target = placeAt(x, y);
+      if (!target) return;
+      const { frameId, spreadId } = target.place;
+      if (!frameId && !spreadId) return;
+      const spread = project.spreads.find((s) => s.id === spreadId);
+      const refused =
+        frameId === id ||
+        spreadId === active?.id ||
+        (!!spread && !!refusal(spread));
+      return { ...target, refused };
+    },
+  );
   function addPhotos(ids: string[], spread = active) {
     if (!spread || preview) return;
     if (spread.locked) {
@@ -3050,6 +3101,43 @@ export default function App() {
                         <RotateCcw size={14} /> Reset crop
                       </button>
                     </div>
+                    {project.spreads.length > 1 && (
+                      <div className="inspector-section">
+                        <label className="field-label">
+                          Move to spread
+                          <select
+                            value=""
+                            disabled={active.locked}
+                            onChange={(e) =>
+                              moveToSpread(frame.id, e.target.value)
+                            }
+                          >
+                            <option value="" disabled>
+                              Choose a spread…
+                            </option>
+                            {project.spreads.map((s) => {
+                              const refused = refusal(s);
+                              const count = s.frames.length;
+                              return (
+                                s.id !== active.id && (
+                                  <option
+                                    key={s.id}
+                                    value={s.id}
+                                    disabled={!!refused}
+                                  >
+                                    {spreadNumber(s.id)} ·{" "}
+                                    {refused ??
+                                      (count
+                                        ? `${count} photo${count > 1 ? "s" : ""}`
+                                        : "empty")}
+                                  </option>
+                                )
+                              );
+                            })}
+                          </select>
+                        </label>
+                      </div>
+                    )}
                     <div className="inspector-section">
                       <h3>Original photo</h3>
                       <button
