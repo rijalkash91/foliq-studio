@@ -2125,3 +2125,13 @@ select:focus-visible {
   margin: 0;
   accent-color: var(--green);
 }
+.asset-panel:focus {
+  outline: none;
+}
+.tray-selected {
+  margin-left: 12px;
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}

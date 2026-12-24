@@ -438,3 +438,98 @@ test("offers full bleed layouts and exports an optional bleed proof without resi
     expect(result.edgeDifference).toBeLessThan(30);
   }
 });
+
+const chosen = (page: Page) => page.locator(".asset-tile.chosen");
+const tiles = (page: Page) => page.locator(".asset-tile");
+test("Select All takes exactly the visible library photos and never edits the project", async ({
+  page,
+}) => {
+  const before = await snapshot(page);
+  for (const name of ["essentials", "studio"]) {
+    await workspace(page, name);
+    await tiles(page).first().click();
+    await expect(chosen(page)).toHaveCount(1);
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+a");
+    await expect(chosen(page)).toHaveCount(8);
+    await expect(
+      page.getByText("8 selected", { exact: true }).filter({ visible: true }),
+    ).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(chosen(page)).toHaveCount(0);
+  }
+
+  await workspace(page, "essentials");
+  const search = page.getByLabel("Search photos").filter({ visible: true });
+  const names = await tiles(page).locator("> span").allTextContents();
+  const query = names[0].slice(0, -4);
+  const matches = names.filter((n) =>
+    n.toLowerCase().includes(query.toLowerCase()),
+  );
+  await search.fill(query);
+  await expect(tiles(page)).toHaveCount(matches.length);
+  // In a text field the shortcut still selects the text.
+  await search.press("ControlOrMeta+a");
+  await expect(chosen(page)).toHaveCount(0);
+  expect(
+    await search.evaluate((el: HTMLInputElement) => [
+      el.selectionStart,
+      el.selectionEnd,
+    ]),
+  ).toEqual([0, query.length]);
+  await page.getByRole("button", { name: "All photos", exact: true }).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(
+    page.getByText(`${matches.length} selected`, { exact: true }),
+  ).toBeVisible();
+  await search.fill("no such photo");
+  await page.getByRole("button", { name: "All photos", exact: true }).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await search.fill("");
+  await expect(tiles(page)).toHaveCount(8);
+  await expect(chosen(page)).toHaveCount(0);
+
+  await page.waitForTimeout(900);
+  expect(await snapshot(page)).toEqual(before);
+});
+
+test("Select All follows the Unused filter and leaves the canvas, dialogs and other views alone", async ({
+  page,
+}) => {
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await page.getByRole("button", { name: /^Unused/ }).click();
+  const unused = await tiles(page).count();
+  expect(unused).toBeGreaterThan(0);
+  expect(unused).toBeLessThan(8);
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(chosen(page)).toHaveCount(unused);
+  await page.getByRole("button", { name: "All photos", exact: true }).click();
+  await expect(chosen(page)).toHaveCount(unused);
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveCount(0);
+
+  // The canvas has its own context: neither key touches the photo selection.
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(chosen(page)).toHaveCount(0);
+  await tiles(page).first().click();
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Help and storage" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveCount(1);
+
+  // Focus hides the library, so nothing may be selected there unseen.
+  await workspace(page, "focus");
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.getByRole("button", { name: "Storyboard", exact: true }).click();
+  await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.getByRole("button", { name: "Editor", exact: true }).click();
+  await workspace(page, "essentials");
+  await expect(chosen(page)).toHaveCount(1);
+});

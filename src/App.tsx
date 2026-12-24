@@ -554,7 +554,8 @@ export default function App() {
     x: number;
     y: number;
   } | null>(null);
-  const fileMenu = useRef<HTMLDetailsElement>(null);
+  const fileMenu = useRef<HTMLDetailsElement>(null),
+    library = useRef<HTMLElement>(null);
   const paperFit = usePaperFit(
     (snapshot.project.pageWidth * 2) / snapshot.project.pageHeight,
   );
@@ -907,6 +908,21 @@ export default function App() {
         return;
       }
       if (view !== "editor") return;
+      // The photo library, or no particular place. The canvas is neither.
+      const inLibrary = !!library.current?.contains(target);
+      const forLibrary = inLibrary || target === document.body;
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "a"
+      ) {
+        // A workspace can hide the library; never select what cannot be seen.
+        if (!forLibrary || !library.current?.getClientRects().length) return;
+        e.preventDefault();
+        setSelectedAssets(filteredAssets.map((a) => a.id));
+        return;
+      }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const i = project.spreads.findIndex((s) => s.id === active?.id);
@@ -936,7 +952,10 @@ export default function App() {
         setWorkspace(workspace === "focus" ? "essentials" : "focus");
       }
       if (e.key === "Escape") {
-        setSelectedFrame("");
+        if (forLibrary && !preview) setSelectedAssets([]);
+        // Leaving the photo selection must not also drop the selected frame.
+        if (!inLibrary || preview || !selectedAssets.length)
+          setSelectedFrame("");
         setPreview(false);
       }
     };
@@ -1210,6 +1229,7 @@ export default function App() {
       setSnapshot(next);
       setUrls(parsed.urls);
       updatePhotos(parsed.photos ?? {});
+      setSelectedAssets([]);
       navigate(parsed.project.spreads[0]?.id || "");
       setView("editor");
       closeModal();
@@ -1798,6 +1818,9 @@ export default function App() {
   );
   const assetPanel = (
     <section
+      ref={library}
+      // Safari does not focus a clicked button, so the panel takes the focus.
+      tabIndex={-1}
       className={`asset-panel ${workspace === "studio" ? "horizontal" : ""}`}
       aria-label="Photo library"
     >
@@ -1805,6 +1828,11 @@ export default function App() {
         <span>
           Photos <small>{project.assets.length}</small>
         </span>
+        {workspace === "studio" && !!selectedAssets.length && (
+          <small className="tray-selected">
+            {selectedAssets.length} selected
+          </small>
+        )}
         <button
           className="tray-import"
           onClick={() => choosePhotoFiles()}
@@ -1869,6 +1897,7 @@ export default function App() {
             onDragStart={(e) =>
               e.dataTransfer.setData("text/foliq-asset", a.id)
             }
+            aria-pressed={selectedAssets.includes(a.id)}
             className={`asset-tile ${selectedAssets.includes(a.id) ? "chosen" : ""}`}
             title={`${a.filename} · ${a.width} × ${a.height}\nDrag to a frame, or double-click to add`}
             onClick={() =>

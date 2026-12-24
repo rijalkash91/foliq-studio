@@ -6,7 +6,7 @@ Updated: 24 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001 is done. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -53,6 +53,14 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - After a crash the recovery copy can be newer than the file; the file then catches up shortly after launch.
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
+
+## DEV-001 Select All in the photo library
+
+- ⌘A or Ctrl+A in the editor selects exactly the photos the library shows, after search and the Unused filter. It works with focus in the library or on nothing in particular, not on the canvas, in text fields, dialogs or other views, or while a workspace hides the library.
+- Escape clears the photo selection there, and keeps the selected frame. The selection is not part of the project: no revision, no undo step. Opening another project clears it.
+- Studio now shows the number of selected photos beside the library title; its footer is hidden.
+- The library panel has `tabIndex={-1}` because Safari and the Mac app do not focus a clicked button.
+- Unchanged: Auto design uses every selected photo, also placed ones (DEV-004), and **Add to spread** stops at 8 photos. Shift-click ranges are not implemented.
 
 ## V0.3.4 Recent projects and start screen
 

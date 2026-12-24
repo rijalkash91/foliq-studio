@@ -378,9 +378,13 @@ test("a saved project opens another without asking, then saves to that file", as
   await setNative(page, {
     opens: [{ name: "Other.foliq", text: portable("other", "Other album") }],
   });
+  await page.locator(".asset-tile").first().click();
+  await expect(page.locator(".tray-selected")).toHaveText("1 selected");
   await menu(page, "Open project…");
   await expect(title(page, "Other album")).toBeVisible();
   await expect(dialog(page)).toHaveCount(0);
+  // Selected photos belong to the project that was left.
+  await expect(page.locator(".tray-selected")).toHaveCount(0);
   await expect(status(page)).toHaveText("Saved");
   await expect(status(page)).toHaveAttribute("title", "Saved to Other.foliq");
   await page.reload();
