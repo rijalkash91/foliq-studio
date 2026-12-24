@@ -114,7 +114,7 @@ import { fullBleedLayout, layoutPresets } from "./layouts.ts";
 import { maxSpreads, planAutoDesign } from "./autodesign.ts";
 import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
-import { sortSpread } from "./sort.ts";
+import { sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
 import SortMenu from "./SortMenu.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
@@ -149,7 +149,14 @@ const shortcuts: [string, string][] = [
     : ([[withCommand("S"), "Download backup"]] as [string, string][])),
   [withCommand("Z"), "Undo"],
   [withCommand("Z", true), "Redo"],
-  [withCommand("A"), "Select all photos shown in the library"],
+  [
+    withCommand("A"),
+    "Select all photos, or all spreads after clicking a spread",
+  ],
+  [
+    `${withCommand("click")} ${mac ? "⇧click" : "Shift+click"}`,
+    "Select several spreads",
+  ],
   ["Delete", "Remove the selected photo from the spread"],
   ["← →", "Previous or next spread"],
   ["↑ ↓", "Previous or next layout"],
@@ -514,7 +521,11 @@ export default function App() {
     [photos, setPhotos] = useState<LinkedPhotos>({}),
     [activeId, setActiveId] = useState(""),
     [selectedFrame, setSelectedFrame] = useState(""),
-    [selectedAssets, setSelectedAssets] = useState<string[]>([]);
+    [selectedAssets, setSelectedAssets] = useState<string[]>([]),
+    /** Several spreads, always with the open one, or none. */
+    [selectedSpreads, setSelectedSpreads] = useState<string[]>([]);
+  /** Whether the spread panel was the last one clicked, which ⌘A goes by. */
+  const usedSpreads = useRef(false);
   const [view, setView] = useState<View>("editor"),
     [workspace, setWorkspace] = useState<Workspace>(
       () =>
@@ -633,6 +644,14 @@ export default function App() {
   const project = snapshot.project,
     active =
       project.spreads.find((s) => s.id === activeId) || project.spreads[0];
+  const chosenSpreads =
+    active && selectedSpreads.includes(active.id)
+      ? project.spreads.filter((s) => selectedSpreads.includes(s.id))
+      : [];
+  /** What Sort works on. Locked spreads are left as they are. */
+  const sortable = (
+    chosenSpreads.length > 1 ? chosenSpreads : active ? [active] : []
+  ).filter((s) => !s.locked && s.frames.length);
   const frame = active?.frames.find((f) => f.id === selectedFrame),
     asset = project.assets.find((a) => a.id === frame?.assetId);
   // A linked photo is shown only while it is the exact photo that was linked.
@@ -748,6 +767,31 @@ export default function App() {
   function navigate(id: string) {
     setActiveId(id);
     setSelectedFrame("");
+    setSelectedSpreads([]);
+  }
+  /** ⌘-click adds or removes a spread, ⇧-click selects up to it. */
+  function selectSpread(id: string, range: boolean) {
+    if (!active) return;
+    const ids = project.spreads.map((s) => s.id);
+    const chosen = chosenSpreads.length
+      ? chosenSpreads.map((s) => s.id)
+      : [active.id];
+    let open = active.id,
+      next: string[];
+    if (range) {
+      const [from, to] = [ids.indexOf(open), ids.indexOf(id)];
+      next = ids.slice(Math.min(from, to), Math.max(from, to) + 1);
+    } else if (chosen.includes(id)) {
+      next = chosen.filter((s) => s !== id);
+      if (!next.length) return;
+      if (open === id) open = next[next.length - 1];
+    } else {
+      next = [...chosen, id];
+      open = id;
+    }
+    if (open !== active.id) navigate(open);
+    setSelectedFrame("");
+    setSelectedSpreads(next.length > 1 ? next : []);
   }
   function performUndo() {
     const next = undo(latest.current);
@@ -956,12 +1000,22 @@ export default function App() {
       const nowhere =
         target === document.body || !!target.closest(".app-header");
       const forLibrary = inLibrary || nowhere;
+      const forSpreads =
+        !!target.closest(".spread-thumb") || (nowhere && usedSpreads.current);
       if (
         (e.metaKey || e.ctrlKey) &&
         !e.shiftKey &&
         !e.altKey &&
         e.key.toLowerCase() === "a"
       ) {
+        const panel = document.querySelector(".filmstrip");
+        if (forSpreads && panel?.getClientRects().length) {
+          e.preventDefault();
+          if (preview || !active || project.spreads.length < 2) return;
+          setSelectedFrame("");
+          setSelectedSpreads(project.spreads.map((s) => s.id));
+          return;
+        }
         // A workspace can hide the library; never select what cannot be seen.
         if (!forLibrary || !library.current?.getClientRects().length) return;
         e.preventDefault();
@@ -1012,6 +1066,7 @@ export default function App() {
       }
       if (e.key === "Escape") {
         if (forLibrary && !preview) setSelectedAssets([]);
+        if (!inLibrary && !preview) setSelectedSpreads([]);
         // Leaving the photo selection must not also drop the selected frame.
         if (!inLibrary || preview || !selectedAssets.length)
           setSelectedFrame("");
@@ -1021,6 +1076,18 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  useEffect(() => {
+    const pointer = (e: globalThis.PointerEvent) => {
+      const target = e.target as Element;
+      // These are used on what is already selected.
+      if (target.closest(".app-header,.layout-bar,.toast")) return;
+      usedSpreads.current =
+        !!target.closest(".filmstrip") &&
+        !target.closest(".text-button,.add-spread-tile");
+    };
+    window.addEventListener("pointerdown", pointer);
+    return () => window.removeEventListener("pointerdown", pointer);
+  }, []);
   /**
    * New desktop projects link to the chosen files. Projects that already contain
    * their originals, and the web demo, store a copy instead.
@@ -1531,8 +1598,11 @@ export default function App() {
   }
   /** Reads the capture times that are not known yet from the original photos. */
   async function readCaptureTimes(assets: Asset[]) {
-    for (const { version, filename, source } of assets) {
-      if (captured.current.has(version)) continue;
+    const unknown = assets.filter((a) => !captured.current.has(a.version));
+    for (const [i, { version, filename, source }] of unknown.entries()) {
+      setBusy(
+        `Reading capture times…${unknown.length > 9 ? ` ${i + 1} of ${unknown.length}` : ""}`,
+      );
       let blob: Blob | undefined;
       try {
         blob =
@@ -1554,15 +1624,17 @@ export default function App() {
       );
     }
   }
+  const canSort =
+    sortable.reduce((n, s) => n + s.frames.length, 0) > 1 && !preview && !busy;
   async function sortPhotos(by: SortBy, reverse: boolean) {
-    if (!active || active.locked || preview || busy) return;
-    if (active.frames.length < 2) return;
-    const before = active;
-    const assets = project.assets.filter((a) =>
-      before.frames.some((f) => f.assetId === a.id),
+    if (!canSort) return;
+    const before = sortable,
+      locked = chosenSpreads.filter((s) => s.locked).length;
+    const placed = new Set(
+      before.flatMap((s) => s.frames.map((f) => f.assetId)),
     );
+    const assets = project.assets.filter((a) => placed.has(a.id));
     if (by === "captured") {
-      setBusy("Reading capture times…");
       try {
         await readCaptureTimes(assets);
       } catch (error) {
@@ -1572,23 +1644,26 @@ export default function App() {
         setBusy("");
       }
     }
-    // Reading takes a moment, and the spread can have changed meanwhile.
+    // Reading takes a moment, and the spreads can have changed meanwhile.
     const current = latest.current.project;
-    if (!current.spreads.includes(before)) {
-      notify("The spread changed while its photos were read. Sort it again.");
+    if (!before.every((s) => current.spreads.includes(s))) {
+      notify("The album changed while its photos were read. Sort it again.");
       return;
     }
-    const sorted = sortSpread(before, current, by, reverse, captured.current);
+    const sorted = sortSpreads(before, current, by, reverse, captured.current);
     const undated =
       by === "captured"
         ? assets.filter((a) => !captured.current.get(a.version)).length
         : 0;
     const note =
-      undated === assets.length
+      (undated === assets.length
         ? " No capture times were found, so import order was used."
         : undated
           ? ` ${undated} without a capture time ${undated > 1 ? "are" : "is"} last, in import order.`
-          : "";
+          : "") +
+      (locked
+        ? ` ${locked} locked spread${locked > 1 ? "s were" : " was"} left as ${locked > 1 ? "they are" : "it is"}.`
+        : "");
     if (!sorted.changed) {
       notify(`The photos are already in this order.${note}`);
       return;
@@ -1596,11 +1671,11 @@ export default function App() {
     change({
       ...current,
       spreads: current.spreads.map((s) =>
-        s.id === before.id ? sorted.spread : s,
+        before.includes(s) ? sorted.spreads[before.indexOf(s)] : s,
       ),
     });
     notify(
-      `Photos sorted by ${by === "captured" ? "capture time" : "file name"}.${note}${
+      `Photos ${before.length > 1 ? `of ${before.length} spreads ` : ""}sorted by ${by === "captured" ? "capture time" : "file name"}.${note}${
         sorted.reshaped
           ? ` Check the crop of ${sorted.reshaped} photo${sorted.reshaped > 1 ? "s" : ""} in a frame of another shape.`
           : ""
@@ -1967,13 +2042,8 @@ export default function App() {
         </button>
         <span className="dock-divider" />
         <SortMenu
-          disabled={
-            !active ||
-            active.frames.length < 2 ||
-            active.locked ||
-            preview ||
-            !!busy
-          }
+          disabled={!canSort}
+          spreads={sortable.length}
           onSort={(by, reverse) => void sortPhotos(by, reverse)}
         />
         <button
@@ -2863,7 +2933,13 @@ export default function App() {
               <section className="filmstrip" aria-label="Spread browser">
                 <div className="filmstrip-heading">
                   <span>
-                    Spreads <b>{project.spreads.length}</b>
+                    Spreads{" "}
+                    <b>
+                      {chosenSpreads.length > 1 &&
+                        `${chosenSpreads.length} of `}
+                      {project.spreads.length}
+                      {chosenSpreads.length > 1 && " selected"}
+                    </b>
                   </span>
                   <div>
                     <button
@@ -2879,13 +2955,22 @@ export default function App() {
                   {project.spreads.map((s, i) => (
                     <button
                       key={s.id}
-                      className={`spread-thumb ${active?.id === s.id ? "active" : ""}`}
+                      className={`spread-thumb ${active?.id === s.id ? "active" : ""} ${chosenSpreads.length > 1 && chosenSpreads.includes(s) ? "chosen" : ""}`}
+                      aria-pressed={
+                        chosenSpreads.length > 1
+                          ? chosenSpreads.includes(s)
+                          : undefined
+                      }
                       aria-current={active?.id === s.id ? "true" : undefined}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         showPageContext(s.id, e.clientX, e.clientY);
                       }}
-                      onClick={() => navigate(s.id)}
+                      onClick={(e) =>
+                        !preview && (e.metaKey || e.ctrlKey || e.shiftKey)
+                          ? selectSpread(s.id, e.shiftKey)
+                          : navigate(s.id)
+                      }
                       title={`${s.title}${s.locked ? " · Locked" : ""}`}
                     >
                       <div>

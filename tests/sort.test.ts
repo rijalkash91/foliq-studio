@@ -13,9 +13,9 @@ import {
   validateProject,
   zoomCrop,
 } from "../src/model.ts";
-import type { Asset } from "../src/model.ts";
+import type { Asset, Spread } from "../src/model.ts";
 import { layoutPresets } from "../src/layouts.ts";
-import { readingOrder, sortSpread } from "../src/sort.ts";
+import { readingOrder, sortSpreads } from "../src/sort.ts";
 import { withExif } from "./fixtures/exif.ts";
 
 const jpeg = readFileSync("public/demo/celebration.jpg");
@@ -87,6 +87,15 @@ function album(names: string[], order = names.map((_, i) => i)) {
   ];
   return p;
 }
+const sortSpread = (
+  spread: Spread,
+  ...rest: Parameters<typeof sortSpreads> extends [unknown, ...infer R]
+    ? R
+    : never
+) => {
+  const { spreads, ...result } = sortSpreads([spread], ...rest);
+  return { ...result, spread: spreads[0] };
+};
 const result = (
   p: ReturnType<typeof album>,
   by: "captured" | "filename",
@@ -234,4 +243,54 @@ test("a single page sorts within its half", () => {
   p.spreads[0] = relayout({ ...p.spreads[0], side: "opening" }, p, 0);
   assert.ok(result(p, "filename").spread.frames.every((f) => f.x >= 0.5));
   assert.equal(changeSide(p.spreads[0], "opening", p).frames.length, 2);
+});
+
+test("several spreads sort as one story and leave the others alone", () => {
+  const p = album(["f", "b", "d", "a", "e", "c", "x", "y"]);
+  const make = (...ids: number[]) =>
+    makeSpread(
+      ids.map((i) => p.assets[i]),
+      p,
+      "Spread",
+    );
+  p.spreads = [make(0), make(1, 2, 3), make(7, 6), make(4, 5)];
+  p.spreads[0] = relayout({ ...p.spreads[0], side: "opening" }, p, 0);
+  const before = structuredClone(p);
+  const chosen = [p.spreads[0], p.spreads[1], p.spreads[3]];
+  const sorted = sortSpreads(chosen, p, "filename", false);
+  assert.deepEqual(p, before, "the input is not changed");
+  const names = (spreads: Spread[]) =>
+    spreads.map((s) =>
+      readingOrder(s.frames)
+        .map(
+          (i) => p.assets.find((a) => a.id === s.frames[i].assetId)!.filename,
+        )
+        .join(""),
+    );
+  assert.deepEqual(names(sorted.spreads), ["a", "bcd", "ef"]);
+  validateProject({
+    ...p,
+    spreads: [
+      sorted.spreads[0],
+      sorted.spreads[1],
+      p.spreads[2],
+      sorted.spreads[2],
+    ],
+  });
+  // Every photo is still there, in the same places, with a crop that fits.
+  const ids = (spreads: Spread[]) =>
+    spreads.flatMap((s) => s.frames.map((f) => f.id)).sort();
+  assert.deepEqual(ids(sorted.spreads), ids(chosen));
+  sorted.spreads.forEach((s, i) => {
+    assert.equal(s.id, chosen[i].id);
+    s.frames.forEach((f, n) => {
+      const { x, y, width, height } = chosen[i].frames[n];
+      assert.deepEqual([f.x, f.y, f.width, f.height], [x, y, width, height]);
+      assert.ok(f.crop.x >= -1e-9 && f.crop.x + f.crop.width <= 1 + 1e-9);
+      assert.ok(f.crop.y >= -1e-9 && f.crop.y + f.crop.height <= 1 + 1e-9);
+    });
+  });
+  const again = sortSpreads(sorted.spreads, p, "filename", false);
+  assert.equal(again.changed, false);
+  assert.ok(again.spreads.every((s, i) => s === sorted.spreads[i]));
 });

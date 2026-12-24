@@ -57,11 +57,14 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 ## DEV-005 Sort photos within a spread
 
 - **Sort** in the layout toolbar orders the photos of the open spread by capture time or file name, each in both directions. One undo step; it never runs on its own.
-- `sortSpread` in `src/sort.ts` is pure. The frames keep their places and the photos move, in reading order: left page, right page, row by row. A photo in a frame of the same shape keeps its exact crop; otherwise it keeps zoom and focus, and the message asks to check it.
+- `sortSpreads` in `src/sort.ts` is pure. The frames keep their places and the photos move, in reading order: left page, right page, row by row. A photo in a frame of the same shape keeps its exact crop; otherwise it keeps zoom and focus, and the message asks to check it.
 - Capture times are not stored in the project. `src/exif.ts` reads the EXIF original date from the original when sorting, so photos imported earlier work too, and keeps it in memory. JPEG only.
 - Photos without a capture time come last in library order, also when reversed. Time zones count only if every dated photo of the spread has one; otherwise the camera clocks are compared.
 - If an original cannot be read, nothing is changed and the message names it. The file's own date is never used instead.
-- Tested in Chrome, and the EXIF reader also with files written by macOS. The Sort menu and reading linked originals for it are not yet confirmed in the Mac app.
+- The owner confirmed sorting one spread in the Mac app at `e37a482`.
+- Sort also works across several spreads, by the owner's choice as one story: photos move between the selected spreads, while each keeps its layout and number of photos. Locked spreads are left as they are, and the message says so.
+- Select spreads in the Spreads panel with ⌘-click or ⇧-click, or click one and press ⌘A. ⌘A selects the photos of the library after a click anywhere else. A plain click, an arrow key or Escape ends the selection. Only Sort uses it so far.
+- Sorting across spreads is tested in Chrome, not yet in the Mac app.
 
 ## DEV-004 Auto Design fills empty spreads first
 

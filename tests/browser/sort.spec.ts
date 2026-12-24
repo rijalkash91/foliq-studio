@@ -182,3 +182,115 @@ test("an original that cannot be read stops the sort by time, not by name", asyn
   await saved(page);
   expect(await names(page)).toEqual(["a.jpg", "b.jpg"]);
 });
+
+/** The filenames of every spread in the browser's recovery copy. */
+const allNames = (page: Page) =>
+  page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve) => {
+      const r = indexedDB.open("foliq-studio-alpha", 1);
+      r.onsuccess = () => resolve(r.result);
+    });
+    const { project } = await new Promise<any>((resolve) => {
+      const r = db
+        .transaction("documents")
+        .objectStore("documents")
+        .get("active");
+      r.onsuccess = () => resolve(r.result);
+    });
+    db.close();
+    return project.spreads.map((s: any) =>
+      [...s.frames]
+        .sort(
+          (a, b) =>
+            (a.x < 0.5 ? 0 : 1) - (b.x < 0.5 ? 0 : 1) || a.y - b.y || a.x - b.x,
+        )
+        .map(
+          (f) => project.assets.find((a: any) => a.id === f.assetId).filename,
+        ),
+    );
+  });
+
+test("sorts across the spreads chosen with the mouse, as one step", async ({
+  page,
+}) => {
+  const thumbs = page.locator(".spread-thumb");
+  const chosen = page.locator(".spread-thumb.chosen");
+  const before = await allNames(page);
+  await thumbs.nth(1).click();
+  await thumbs.nth(3).click({ modifiers: ["ControlOrMeta"] });
+  await expect(chosen).toHaveCount(2);
+  await expect(page.locator(".filmstrip-heading")).toContainText(
+    "2 of 6 selected",
+  );
+  // Removing the open one opens a spread that is still selected.
+  await thumbs.nth(3).click({ modifiers: ["ControlOrMeta"] });
+  await expect(chosen).toHaveCount(0);
+  await expect(thumbs.nth(1)).toHaveClass(/active/);
+  await thumbs.nth(4).click({ modifiers: ["Shift"] });
+  await expect(chosen).toHaveCount(4);
+
+  await page.getByRole("button", { name: "Sort photos" }).click();
+  await expect(page.getByRole("menu")).toContainText(
+    "Across 4 selected spreads",
+  );
+  await page.getByRole("menuitem", { name: /File name Z to A/ }).click();
+  await expect(toast(page)).toContainText(
+    "Photos of 4 spreads sorted by file name.",
+  );
+  await saved(page);
+  const after = await allNames(page);
+  expect(after.slice(1, 5).flat()).toEqual(
+    before.slice(1, 5).flat().sort().reverse(),
+  );
+  expect(after.map((s: string[]) => s.length)).toEqual(
+    before.map((s: string[]) => s.length),
+  );
+  expect([after[0], after[5]]).toEqual([before[0], before[5]]);
+  await expect(chosen).toHaveCount(4);
+  await undo(page).click();
+  await saved(page);
+  expect(await allNames(page)).toEqual(before);
+  await thumbs.nth(2).click();
+  await expect(chosen).toHaveCount(0);
+});
+
+test("⌘A selects all spreads after a spread is clicked, and photos otherwise", async ({
+  page,
+}) => {
+  const thumbs = page.locator(".spread-thumb");
+  const chosen = page.locator(".spread-thumb.chosen");
+  const photos = page.locator(".asset-tile.chosen");
+  const before = await allNames(page);
+  // The Mac app does not focus clicked buttons.
+  const blur = () =>
+    page.evaluate(() => (document.activeElement as HTMLElement).blur());
+  await thumbs.nth(1).click();
+  await blur();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(chosen).toHaveCount(6);
+  await expect(photos).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(chosen).toHaveCount(0);
+
+  // A locked spread stays as it is; the others are sorted around it.
+  await page
+    .getByRole("button", { name: "Open inspector", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Lock spread", exact: true }).click();
+  await thumbs.nth(2).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(chosen).toHaveCount(6);
+  await sort(page, /File name Z to A/);
+  await expect(toast(page)).toContainText("Photos of 5 spreads sorted");
+  await expect(toast(page)).toContainText("1 locked spread was left as it is.");
+  await saved(page);
+  const after = await allNames(page);
+  expect(after[1]).toEqual(before[1]);
+  const others = (all: string[][]) => all.filter((_, i) => i !== 1).flat();
+  expect(others(after)).toEqual(others(before).sort().reverse());
+
+  await page.getByRole("button", { name: "All photos" }).click();
+  await blur();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(photos).toHaveCount(8);
+});

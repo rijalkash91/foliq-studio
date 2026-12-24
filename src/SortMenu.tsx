@@ -11,9 +11,12 @@ const choices: [string, string, SortBy, boolean][] = [
 
 export default function SortMenu({
   disabled,
+  spreads,
   onSort,
 }: {
   disabled: boolean;
+  /** How many spreads are sorted together. */
+  spreads: number;
   onSort: (by: SortBy, reverse: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -65,7 +68,11 @@ export default function SortMenu({
         aria-label="Sort photos"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Sort the photos of this spread. The layout stays."
+        title={
+          spreads > 1
+            ? `Sort the photos across the ${spreads} selected spreads. The layouts stay.`
+            : "Sort the photos of this spread. The layout stays."
+        }
         disabled={disabled}
         onClick={() => setOpen(!open)}
       >
@@ -74,6 +81,7 @@ export default function SortMenu({
       </button>
       {open && (
         <div role="menu" aria-label="Sort photos" className="sort-menu">
+          {spreads > 1 && <p>Across {spreads} selected spreads</p>}
           {choices.map(([label, detail, by, reverse]) => (
             <button
               key={label + detail}

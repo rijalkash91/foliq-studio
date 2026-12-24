@@ -37,20 +37,23 @@ export function readingOrder(rects: Rect[]): number[] {
 }
 
 /**
- * Puts the photos of one spread in order. The places stay; each photo takes its
- * zoom and focus along. Photos without a capture time come last, and equal ones
- * keep the order of the library, also when reversed.
+ * Puts the photos of the given spreads in order as one story, so a photo can
+ * move to another of these spreads. The places stay; each photo takes its zoom
+ * and focus along. Photos without a capture time come last, and equal ones keep
+ * the order of the library, also when reversed.
  */
-export function sortSpread(
-  spread: Spread,
+export function sortSpreads(
+  spreads: Spread[],
   project: Project,
   by: SortBy,
   reverse: boolean,
   captured: Map<string, Captured | null> = new Map(),
-): { spread: Spread; changed: boolean; reshaped: number } {
-  const places = readingOrder(spread.frames);
-  const items = places.map((place, i) => {
-    const frame = spread.frames[place];
+): { spreads: Spread[]; changed: boolean; reshaped: number } {
+  const places = spreads.flatMap(({ frames }, spread) =>
+    readingOrder(frames).map((place) => ({ spread, place })),
+  );
+  const items = places.map(({ spread, place }, i) => {
+    const frame = spreads[spread].frames[place];
     const index = project.assets.findIndex((a) => a.id === frame.assetId);
     const asset = project.assets[index];
     return { frame, asset, index, i, time: captured.get(asset.version) };
@@ -73,23 +76,26 @@ export function sortSpread(
   });
 
   let reshaped = 0;
-  const frames = [...spread.frames];
+  const result = spreads.map((s) => ({ ...s, frames: [...s.frames] }));
   sorted.forEach(({ frame, asset }, i) => {
-    const place = spread.frames[places[i]];
-    if (place === frame) return;
-    const { x, y, width, height } = place;
+    const { spread, place } = places[i];
+    const old = spreads[spread].frames[place];
+    if (old === frame) return;
+    const { x, y, width, height } = old;
     const same =
       Math.abs((width / height) * (frame.height / frame.width) - 1) < 1e-6;
     if (!same) reshaped++;
     const moved: Frame = { ...frame, x, y, width, height };
-    frames[places[i]] = same
+    result[spread].frames[place] = same
       ? moved
-      : { ...moved, crop: reframeCrop(asset, frame, place, project) };
+      : { ...moved, crop: reframeCrop(asset, frame, old, project) };
   });
-  const changed = sorted.some((item, i) => item !== items[i]);
   return {
-    spread: changed ? { ...spread, frames } : spread,
-    changed,
+    // Spreads whose photos stay where they are remain the same objects.
+    spreads: result.map((s, i) =>
+      s.frames.some((f, n) => f !== spreads[i].frames[n]) ? s : spreads[i],
+    ),
+    changed: sorted.some((item, i) => item !== items[i]),
     reshaped,
   };
 }
