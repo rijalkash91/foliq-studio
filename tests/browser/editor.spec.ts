@@ -559,7 +559,12 @@ test("Delete and Backspace take only the selected photo off the spread, with exa
     await saved(page);
     const after = (await snapshot(page)).project;
     expect(after.assets).toEqual(before.assets);
-    expect(after.spreads[1].frames).toEqual(before.spreads[1].frames.slice(1));
+    const ids = (frames: any[]) => frames.map((f) => f.id).sort();
+    expect(ids(after.spreads[1].frames)).toEqual(
+      ids(before.spreads[1].frames.slice(1)),
+    );
+    // The others fill the spread again, in the first layout for them.
+    await expect(page.locator(".layout-bar")).toContainText(/1 \/ \d/);
     expect(after.spreads.filter((_: any, i: number) => i !== 1)).toEqual(
       before.spreads.filter((_: any, i: number) => i !== 1),
     );

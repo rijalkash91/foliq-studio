@@ -119,7 +119,7 @@ import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
 import { placeAt, usePhotoDrag } from "./photodrag";
-import { movePhoto, refusal } from "./move";
+import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
 import { arrange, placesKey, rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
@@ -1675,14 +1675,16 @@ export default function App() {
       ].spread,
     );
   }
-  /** Takes one placement off the open spread. The photo stays in the library. */
+  /**
+   * Takes one placement off the open spread, which gets a new layout for the
+   * others. The photo stays in the library.
+   */
   function removeFrame(id: string) {
     if (!active || active.locked || preview) return;
-    if (!active.frames.some((f) => f.id === id)) return;
-    changeSpread({
-      ...active,
-      frames: active.frames.filter((f) => f.id !== id),
-    });
+    const removed = removePhoto(active, project, id, arrangement);
+    if (!removed) return;
+    layoutBases.current.set(removed.spread, removed.base);
+    changeSpread(removed.spread);
     setSelectedFrame("");
   }
   function dropAsset(assetId: string, frameId?: string) {

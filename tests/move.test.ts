@@ -8,7 +8,7 @@ import {
   zoomCrop,
 } from "../src/model.ts";
 import type { Asset, Project, Spread } from "../src/model.ts";
-import { movePhoto, refusal } from "../src/move.ts";
+import { movePhoto, refusal, removePhoto } from "../src/move.ts";
 import { rankLayouts } from "../src/smartlayout.ts";
 import { readingOrder } from "../src/sort.ts";
 
@@ -122,4 +122,44 @@ test("full and locked spreads, the same spread and unknown photos are refused", 
   assert.equal(movePhoto(locked(0), id, c.id, "fit"), undefined);
   assert.equal(movePhoto(locked(2), id, c.id, "fit"), undefined);
   assert.ok(movePhoto(p, id, c.id, "fit"));
+});
+
+test("the photos that stay fill the spread after one is removed", () => {
+  for (const count of [8, 4, 3, 2])
+    for (const mode of ["order", "fit"] as const) {
+      const p = album(count);
+      let [spread] = p.spreads;
+      const zoomed = spread.frames.at(-1)!;
+      const asset = assets.find((a) => a.id === zoomed.assetId)!;
+      zoomed.crop = zoomCrop(asset, zoomed, p, 2);
+      while (spread.frames.length > 1) {
+        const before = structuredClone(spread);
+        const [gone, ...rest] = spread.frames.filter((f) => f.id !== zoomed.id);
+        const removed = removePhoto(spread, p, gone.id, mode)!;
+        assert.deepEqual(spread, before);
+        sameSet(
+          ids(removed.spread),
+          [...rest, zoomed].map((f) => f.id),
+        );
+        // Exactly the first of the layouts offered for them, so without a gap.
+        const [best] = rankLayouts(removed.base, p, mode);
+        assert.deepEqual(removed.spread, best.spread);
+        validateProject({ ...p, spreads: [removed.spread] });
+        const kept = removed.spread.frames.find((f) => f.id === zoomed.id)!;
+        const zoom = fitCrop(asset, kept, p).width / kept.crop.width;
+        assert.ok(Math.abs(zoom - 2) < 1e-6);
+        spread = removed.spread;
+      }
+      assert.deepEqual(
+        removePhoto(spread, p, zoomed.id, mode)!.spread.frames,
+        [],
+      );
+    }
+  const p = album(2);
+  const [spread] = p.spreads;
+  assert.equal(removePhoto(spread, p, "gone", "fit"), undefined);
+  assert.equal(
+    removePhoto({ ...spread, locked: true }, p, spread.frames[0].id, "fit"),
+    undefined,
+  );
 });

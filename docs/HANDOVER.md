@@ -139,7 +139,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 ## DEV-002 Delete a placed photo (first slice)
 
-- Delete or Backspace takes the selected photo off the open spread, like **Remove from spread** in the inspector. Both use `removeFrame`. The other photos keep their places, so a gap stays until another layout is chosen.
+- Delete or Backspace takes the selected photo off the open spread, like **Remove from spread** in the inspector. Both use `removeFrame`. The other photos then get the layout that suits them best (`removePhoto` in `src/move.ts`), at the owner's request; before, they kept their places and left a gap.
 - The photo stays in the library, its file is not touched, and other uses of it stay. One undo step restores the exact frame and crop.
 - It works with focus on the canvas or on nothing in particular. It does nothing in the library, fields, dialogs, Preview or locked spreads, with ⌘, Ctrl or Option held, or when keyboard focus is on another photo than the selected one.
 - Not in this slice: removing photos from the library and deleting spreads in Storyboard with the keyboard.

@@ -12,6 +12,35 @@ export function refusal(spread: Spread): Refusal | undefined {
 }
 
 /**
+ * The spread with these photos in the layout that suits them best, and what
+ * going through the layouts starts from afterwards.
+ */
+function design(
+  spread: Spread,
+  frames: Frame[],
+  project: Project,
+  mode: Arrangement,
+): { spread: Spread; base: Spread } {
+  const base = { ...spread, frames };
+  if (!frames.length) return { spread: base, base };
+  const best = rankLayouts(base, project, mode)[0]?.spread;
+  // Without the photo's data nothing can be ranked.
+  return { spread: best ?? relayout(base, project, spread.layout), base };
+}
+
+/** Takes one placed photo off; the others fill its place with a new layout. */
+export function removePhoto(
+  spread: Spread,
+  project: Project,
+  frameId: string,
+  mode: Arrangement,
+): { spread: Spread; base: Spread } | undefined {
+  const frames = spread.frames.filter((f) => f.id !== frameId);
+  if (spread.locked || frames.length === spread.frames.length) return;
+  return design(spread, frames, project, mode);
+}
+
+/**
  * Moves one placed photo to another spread, where it comes last. It keeps its
  * frame ID, zoom and focus. Both spreads get the layout that suits their photos
  * best; a spread that has none left stays, empty. Returns nothing when the photo
@@ -34,28 +63,15 @@ export function movePhoto(
   // place is only for ranking the layouts; no spread ever shows it.
   const last: Frame = { ...frame, x: 0.5, y: 2 };
 
-  const bases = new Map<Spread, Spread>();
-  const design = (spread: Spread, frames: Frame[]) => {
-    const base = { ...spread, frames };
-    if (!frames.length) return base;
-    const best = rankLayouts(base, project, mode)[0]?.spread;
-    // Without the photo's data nothing can be ranked.
-    if (!best) return relayout(base, project, spread.layout);
-    bases.set(best, base);
-    return best;
-  };
-  const changed = new Map([
-    [
-      source,
-      design(
-        source,
-        source.frames.filter((f) => f !== frame),
-      ),
-    ],
-    [target, design(target, [...target.frames, last])],
-  ]);
+  const left = removePhoto(source, project, frameId, mode)!;
+  const filled = design(target, [...target.frames, last], project, mode);
   return {
-    spreads: project.spreads.map((s) => changed.get(s) ?? s),
-    bases,
+    spreads: project.spreads.map((s) =>
+      s === source ? left.spread : s === target ? filled.spread : s,
+    ),
+    bases: new Map([
+      [left.spread, left.base],
+      [filled.spread, filled.base],
+    ]),
   };
 }
