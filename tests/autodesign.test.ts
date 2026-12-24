@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { maxSpreads, planAutoDesign } from "../src/autodesign.ts";
+import {
+  maxSpreads,
+  planAutoDesign,
+  planPageChange,
+} from "../src/autodesign.ts";
 import {
   blankProject,
   fitCrop,
@@ -249,4 +253,100 @@ test("a design for a large album is quick", () => {
   const time = performance.now() - start;
   console.log(`1000 photos: ${Math.round(time)} ms`);
   assert.ok(time < 5000, `${time} ms`);
+});
+
+/** Like `album`, but with different photos on every spread. */
+function story(spec: string): Project {
+  const p = album(spec, 200);
+  let next = 0;
+  p.spreads = p.spreads.map((s) => ({
+    ...s,
+    frames: s.frames.map((f) => ({ ...f, assetId: `p${next++}` })),
+  }));
+  return p;
+}
+const ids = (spreads: Spread[]) =>
+  spreads.flatMap((s) => inOrder(s).map((f) => f.id));
+
+test("an opening page passes its other photos on and the album stays in order", () => {
+  for (const [spec, expected] of [
+    // The owner's album: 23 full spreads and the rest.
+    ["f".repeat(23) + "1", [1, ...Array(23).fill(3)]],
+    ["fff", [1, 3, 3, 2]],
+    ["f2f", [1, 3, 3, 1]],
+    ["f", [1, 2]],
+    ["fc", [1, 2, 0]],
+    ["fC", [1, 2, 1]],
+    ["f1C", [1, 3, 1]],
+    ["2e", [1, 1]],
+    ["211", [1, 3, 0]],
+  ] as [string, number[]][]) {
+    const p = story(spec);
+    const before = structuredClone(p);
+    const plan = planPageChange(p, p.spreads[0].id, "opening", "order")!;
+    assert.deepEqual(p, before, "the input is not changed");
+    validateProject({ ...p, spreads: plan.spreads });
+    assert.deepEqual(
+      plan.spreads.map((s) => s.frames.length),
+      expected,
+      spec,
+    );
+    assert.deepEqual(ids(plan.spreads), ids(p.spreads), spec);
+    assert.equal(plan.spreads[0].side, "opening");
+    assert.ok(plan.spreads[0].frames.every((f) => f.x >= 0.5));
+    const fit = planPageChange(p, p.spreads[0].id, "opening", "fit")!;
+    assert.deepEqual(ids(fit.spreads).sort(), ids(p.spreads).sort());
+  }
+});
+
+test("passing photos on leaves locked spreads and unaffected spreads alone", () => {
+  // One photo on spread 2 makes room, so spread 4 keeps its photos.
+  const p = story("f1Lf");
+  const plan = planPageChange(p, p.spreads[0].id, "opening", "fit")!;
+  assert.deepEqual(plan.redesigned, [p.spreads[1].id]);
+  assert.equal(plan.spreads[2], p.spreads[2]);
+  assert.equal(plan.spreads[3], p.spreads[3]);
+  assert.deepEqual(plan.added, []);
+});
+
+test("a closing page keeps the last photo and the others go in front of it", () => {
+  for (const [spec, expected] of [
+    ["ff", [3, 2, 1]],
+    ["f1f", [3, 3, 1]],
+    ["f2f", [3, 3, 1, 1]],
+    ["fLf", [3, 1, 2, 1]],
+    ["f", [2, 1]],
+  ] as [string, number[]][]) {
+    const p = story(spec);
+    const last = p.spreads.at(-1)!;
+    const plan = planPageChange(p, last.id, "closing", "order")!;
+    validateProject({ ...p, spreads: plan.spreads });
+    assert.deepEqual(
+      plan.spreads.map((s) => s.frames.length),
+      expected,
+      spec,
+    );
+    assert.deepEqual(ids(plan.spreads), ids(p.spreads), spec);
+    assert.equal(plan.spreads.at(-1)!.id, last.id);
+    assert.equal(plan.spreads.at(-1)!.side, "closing");
+  }
+});
+
+test("photos that move on keep their zoom, and a full album is refused", () => {
+  const p = story("ff");
+  const frame = p.spreads[0].frames.at(-1)!;
+  const asset = p.assets.find((a) => a.id === frame.assetId)!;
+  frame.crop = zoomCrop(asset, frame, p, 2);
+  const plan = planPageChange(p, p.spreads[0].id, "opening", "fit")!;
+  const after = plan.spreads
+    .flatMap((s) => s.frames)
+    .find((f) => f.id === frame.id)!;
+  assert.ok(
+    Math.abs(fitCrop(asset, after, p).width / after.crop.width - 2) < 1e-9,
+  );
+  const long = album("f".repeat(maxSpreads));
+  assert.equal(
+    planPageChange(long, long.spreads[0].id, "opening", "fit"),
+    null,
+  );
 });

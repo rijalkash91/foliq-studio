@@ -128,3 +128,101 @@ export function planAutoDesign(
     bases,
   };
 }
+
+export type PageChange = {
+  spreads: Spread[];
+  /** Spreads whose photos changed, without the page itself and new ones. */
+  redesigned: string[];
+  added: string[];
+  /** Spreads that had photos and have none left. */
+  emptied: string[];
+  bases: Map<Spread, Spread>;
+};
+
+/**
+ * Makes a full spread an opening or closing page with one photo and moves its
+ * other photos on. From an opening page they go to the next spreads, which are
+ * filled again in album order, three to a spread. A closing page keeps the last
+ * photo; the others go to the spread in front of it if that has room, or to new
+ * ones. Spreads that keep the same photos, locked spreads and other single pages
+ * are not touched. Null when the album would be too long.
+ */
+export function planPageChange(
+  project: Project,
+  id: string,
+  side: "opening" | "closing",
+  mode: Arrangement,
+): PageChange | null {
+  const index = project.spreads.findIndex((s) => s.id === id);
+  const opening = side === "opening";
+  const open = (s: Spread) => !s.locked && s.side === "spread";
+  const slots = opening
+    ? project.spreads.slice(index + 1).filter(open)
+    : project.spreads
+        .slice(Math.max(index - 1, 0), index)
+        .filter((s) => open(s) && s.frames.length < perSpread);
+  const photos = (s: Spread) => readingOrder(s.frames).map((i) => s.frames[i]);
+  const page = photos(project.spreads[index]);
+  const kept = opening ? page.slice(0, perSinglePage) : page.slice(-1);
+  const rest = page.filter((f) => !kept.includes(f));
+  const moving = opening
+    ? [...rest, ...slots.flatMap(photos)]
+    : [...slots.flatMap(photos), ...rest];
+
+  const fresh: Spread[] = [];
+  while ((slots.length + fresh.length) * perSpread < moving.length)
+    fresh.push(
+      makeSpread(
+        [],
+        project,
+        `A moment to keep ${project.spreads.length + fresh.length + 1}`,
+      ),
+    );
+  if (fresh.length && project.spreads.length + fresh.length > maxSpreads)
+    return null;
+
+  const bases = new Map<Spread, Spread>();
+  const design = (spread: Spread, frames: Spread["frames"]) => {
+    const base = relayout({ ...spread, frames }, project, 0);
+    const best = rankLayouts(base, project, mode)[0]?.spread ?? base;
+    bases.set(best, base);
+    return best;
+  };
+  const changed = new Map<string, Spread>([
+    [id, design({ ...project.spreads[index], side }, kept)],
+  ]);
+  const redesigned: string[] = [],
+    emptied: string[] = [];
+  [...slots, ...fresh].forEach((spread, i) => {
+    const frames = moving.slice(i * perSpread, (i + 1) * perSpread);
+    const before = photos(spread);
+    if (
+      frames.length === before.length &&
+      frames.every((f, n) => f === before[n])
+    )
+      return;
+    changed.set(spread.id, design(spread, frames));
+    if (!frames.length) emptied.push(spread.id);
+    else if (!fresh.includes(spread)) redesigned.push(spread.id);
+  });
+
+  // New spreads go in front of the closing page.
+  let end = project.spreads.length;
+  while (
+    end > 0 &&
+    (project.spreads[end - 1].side === "closing" ||
+      (!opening && end - 1 === index))
+  )
+    end--;
+  return {
+    spreads: [
+      ...project.spreads.slice(0, end),
+      ...fresh,
+      ...project.spreads.slice(end),
+    ].map((spread) => changed.get(spread.id) ?? spread),
+    redesigned,
+    added: fresh.map((s) => s.id),
+    emptied,
+    bases,
+  };
+}

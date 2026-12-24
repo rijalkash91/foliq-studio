@@ -2093,6 +2093,17 @@ select:focus-visible {
 .project-start .button {
   justify-content: center;
 }
+.page-choices {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.page-choices strong {
+  display: block;
+  color: var(--text);
+}
 .recent-heading {
   margin: 24px 0 8px;
   color: var(--text);

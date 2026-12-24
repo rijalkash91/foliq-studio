@@ -1,3 +1,4 @@
+import { readingOrder } from "./sort.ts";
 import { additionalLayoutRects, layoutPresets } from "./layouts.ts";
 
 export type Crop = { x: number; y: number; width: number; height: number };
@@ -230,7 +231,9 @@ export function changeSide(
 ): Spread {
   const frames =
     spread.side === "spread" && side !== "spread"
-      ? spread.frames.slice(0, 1)
+      ? readingOrder(spread.frames)
+          .slice(0, 1)
+          .map((i) => spread.frames[i])
       : spread.frames;
   return relayout({ ...spread, side, frames }, project, spread.layout);
 }

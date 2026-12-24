@@ -723,7 +723,18 @@ test("changing a full spread to an opening page keeps its first photo, with exac
   await expect(page.locator(".save-status")).toHaveText("All changes saved");
   const before = (await snapshot(page)).project;
 
+  // Nothing changes before the question is answered.
   await choose(/^Opening/);
+  const question = page.getByRole("dialog", {
+    name: "An opening page holds one photo",
+  });
+  await expect(question).toContainText("the other 2 photos?");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  await expect(question).toHaveCount(0);
+  await expect(first.locator(".photo-frame")).toHaveCount(3);
+
+  await choose(/^Opening/);
+  await question.getByRole("button", { name: "Take off" }).click();
   await expect(first.locator(".photo-frame")).toHaveCount(1);
   await expect(page.locator(".toast")).toContainText(
     "First photo kept. 2 other photos taken off this page",
@@ -739,6 +750,19 @@ test("changing a full spread to an opening page keeps its first photo, with exac
     .getByRole("button", { name: "Open inspector", exact: true })
     .click();
   await page.getByLabel("Page type").last().selectOption("opening");
+  await question.getByRole("button", { name: "Move to next spread" }).click();
+  await expect(first.locator(".photo-frame")).toHaveCount(1);
+  await expect(page.locator(".toast")).toContainText("Photos moved: ");
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  const moved = (await snapshot(page)).project.spreads;
+  const photos = (spreads: any[]) =>
+    spreads.flatMap((s) => s.frames.map((f: any) => f.id)).sort();
+  expect(photos(moved)).toEqual(photos(before.spreads));
+  await undo.click();
+  await expect(first.locator(".photo-frame")).toHaveCount(3);
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  expect((await snapshot(page)).project.spreads).toEqual(before.spreads);
+  await page.getByRole("button", { name: "Redo · ⇧⌘Z" }).click();
   await expect(first.locator(".photo-frame")).toHaveCount(1);
   const revision = async () => (await snapshot(page)).project.revision;
   await page.waitForTimeout(900);
@@ -775,4 +799,51 @@ test("a second Auto design continues on the last spread", async ({ page }) => {
   expect(await counts()).toEqual([...before.slice(0, -1), 3, 1, before.at(-1)]);
   await page.getByRole("button", { name: "Undo · ⌘Z" }).click();
   expect(await counts()).toEqual(started);
+});
+
+test("Remove spread in the spread panel removes the selected spreads as one step", async ({
+  page,
+}) => {
+  const thumbs = page.locator(".spread-thumb");
+  const title = page.locator(".spread-navigation strong");
+  const undo = page.getByRole("button", { name: "Undo · ⌘Z" });
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  const before = (await snapshot(page)).project;
+  const count = before.spreads.length;
+  const ids = async () => {
+    await page.waitForTimeout(900);
+    return (await snapshot(page)).project.spreads.map((s: any) => s.id);
+  };
+  const all = before.spreads.map((s: any) => s.id);
+  const remove = page.getByRole("button", { name: "Remove spread" });
+
+  await thumbs.nth(1).click();
+  await remove.click();
+  await expect(thumbs).toHaveCount(count - 1);
+  await expect(title).toContainText(`02 / ${count - 1}`);
+  await expect(page.locator(".toast")).toContainText("1 spread removed.");
+  expect(await ids()).toEqual(all.filter((id: string) => id !== all[1]));
+  await undo.click();
+  await expect(thumbs).toHaveCount(count);
+
+  // Several at once; the last one hands over to the one before it.
+  await thumbs.nth(count - 2).click();
+  await thumbs.nth(count - 1).click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Remove 2 spreads" }).click();
+  await expect(title).toContainText(`0${count - 2} / ${count - 2}`);
+  await undo.click();
+  await page.waitForTimeout(900);
+  const back = (await snapshot(page)).project;
+  expect(back.spreads).toEqual(before.spreads);
+  expect(back.assets).toEqual(before.assets);
+
+  // A locked spread stays.
+  await thumbs.first().click();
+  await page
+    .getByRole("button", { name: "Open inspector", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Lock spread", exact: true }).click();
+  await expect(remove).toBeDisabled();
+  await thumbs.nth(1).click();
+  await expect(remove).toBeEnabled();
 });

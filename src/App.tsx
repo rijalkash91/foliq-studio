@@ -112,7 +112,7 @@ import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
 import { fullBleedLayout, layoutPresets } from "./layouts.ts";
-import { maxSpreads, planAutoDesign } from "./autodesign.ts";
+import { maxSpreads, planAutoDesign, planPageChange } from "./autodesign.ts";
 import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
@@ -127,6 +127,7 @@ import type { Workspace } from "./WorkspacePicker.tsx";
 const desktop = isTauri();
 type View = "editor" | "storyboard" | "preflight" | "retouch";
 type Modal =
+  | "page"
   | "new"
   | "settings"
   | "layouts"
@@ -601,6 +602,11 @@ export default function App() {
     localStorage.getItem("foliq-arrangement") === "order" ? "order" : "fit",
   );
   /** For a spread that got its layout here: the spread it was before. */
+  /** The page type that was chosen for a spread with several photos. */
+  const [pageChange, setPageChange] = useState<{
+    id: string;
+    side: "opening" | "closing";
+  } | null>(null);
   const layoutBases = useRef(new WeakMap<Spread, Spread>());
   const [layoutFilter, setLayoutFilter] = useState<
     "all" | "bleed" | "favourites"
@@ -658,10 +664,11 @@ export default function App() {
     active && selectedSpreads.includes(active.id)
       ? project.spreads.filter((s) => selectedSpreads.includes(s.id))
       : [];
-  /** What Sort works on. Locked spreads are left as they are. */
-  const sortable = (
+  /** What Sort and Remove work on. Locked spreads are left as they are. */
+  const unlocked = (
     chosenSpreads.length > 1 ? chosenSpreads : active ? [active] : []
-  ).filter((s) => !s.locked && s.frames.length);
+  ).filter((s) => !s.locked);
+  const sortable = unlocked.filter((s) => s.frames.length);
   const frame = active?.frames.find((f) => f.id === selectedFrame),
     asset = project.assets.find((a) => a.id === frame?.assetId);
   // A linked photo is shown only while it is the exact photo that was linked.
@@ -1768,6 +1775,19 @@ export default function App() {
     setSelectedAssets([]);
     setView("editor");
   }
+  function removeSpreads() {
+    if (preview || !unlocked.length) return;
+    const all = project.spreads;
+    const left = all.filter((s) => !unlocked.includes(s));
+    const after = all.slice(all.indexOf(unlocked.at(-1)!) + 1);
+    const locked = chosenSpreads.filter((s) => s.locked).length;
+    change({ ...project, spreads: left });
+    navigate((after.find((s) => left.includes(s)) ?? left.at(-1))?.id ?? "");
+    const count = (n: number) => `${n} spread${n > 1 ? "s" : ""}`;
+    notify(
+      `${count(unlocked.length)} removed${locked ? `, ${count(locked)} locked and kept` : ""}. The photos are still in the library. One undo brings everything back.`,
+    );
+  }
   function autoDesign() {
     if (preview || busy) return;
     if (!project.assets.length) {
@@ -2069,9 +2089,45 @@ export default function App() {
       y: Math.min(y, window.innerHeight - 170),
     });
   }
+  const turned = project.spreads.find((s) => s.id === pageChange?.id);
   function setPageSide(id: string | undefined, side: Spread["side"]) {
     const spread = project.spreads.find((s) => s.id === id);
     if (!spread || spread.locked || preview || spread.side === side) return;
+    if (
+      spread.side === "spread" &&
+      side !== "spread" &&
+      spread.frames.length > 1
+    ) {
+      setPageChange({ id: spread.id, side });
+      setModal("page");
+    } else takePhotosOff(spread, side);
+  }
+  function movePhotosOn(id: string, side: "opening" | "closing") {
+    const plan = planPageChange(project, id, side, arrangement);
+    setModal(null);
+    if (!plan) {
+      notify(
+        `An album holds up to ${maxSpreads} spreads. Nothing was changed.`,
+      );
+      return;
+    }
+    const { spreads, redesigned, added, emptied, bases } = plan;
+    for (const [spread, base] of bases) layoutBases.current.set(spread, base);
+    change({ ...project, spreads });
+    setSelectedFrame("");
+    const count = (n: number, what: string) =>
+      `${n} spread${n > 1 ? "s" : ""} ${what}`;
+    notify(
+      `Photos moved: ${[
+        redesigned.length && count(redesigned.length, "designed again"),
+        added.length && count(added.length, "added"),
+        emptied.length && count(emptied.length, "left empty"),
+      ]
+        .filter(Boolean)
+        .join(", ")}. One undo brings everything back.`,
+    );
+  }
+  function takePhotosOff(spread: Spread, side: Spread["side"]) {
     const next = changeSide(spread, side, project);
     changeSpread(next);
     if (!next.frames.some((f) => f.id === selectedFrame)) setSelectedFrame("");
@@ -3055,6 +3111,25 @@ export default function App() {
                   </span>
                   <div>
                     <button
+                      className="icon-button remove-spread"
+                      onClick={removeSpreads}
+                      disabled={preview || !unlocked.length}
+                      aria-label={
+                        unlocked.length > 1
+                          ? `Remove ${unlocked.length} spreads`
+                          : "Remove spread"
+                      }
+                      title={
+                        !unlocked.length && active
+                          ? "Unlock the spread to remove it"
+                          : unlocked.length > 1
+                            ? `Remove ${unlocked.length} spreads`
+                            : "Remove spread"
+                      }
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                    <button
                       className="text-button"
                       onClick={addSpread}
                       disabled={preview}
@@ -3557,9 +3632,11 @@ export default function App() {
                         ? `Save changes to “${project.name}”?`
                         : modal === "convert"
                           ? "Convert to linked photos"
-                          : modal === "projects"
-                            ? "Foliq Studio"
-                            : "Made for the stories that matter."
+                          : modal === "page"
+                            ? `${pageChange?.side === "closing" ? "A closing" : "An opening"} page holds one photo`
+                            : modal === "projects"
+                              ? "Foliq Studio"
+                              : "Made for the stories that matter."
           }
           subtitle={
             modal === "layouts"
@@ -3978,6 +4055,55 @@ export default function App() {
                   }}
                 >
                   <Save size={16} /> Save
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "page" && pageChange && turned && (
+            <>
+              <p>
+                What should happen to the other{" "}
+                {turned.frames.length > 2
+                  ? `${turned.frames.length - 1} photos`
+                  : "photo"}
+                ?
+              </p>
+              <ul className="page-choices">
+                <li>
+                  <strong>
+                    {pageChange.side === "opening"
+                      ? "Move to next spread"
+                      : "Move to spread before"}
+                  </strong>{" "}
+                  {pageChange.side === "opening"
+                    ? "The first photo stays. The spreads after this page are designed again, three photos to a spread, in the same order. Locked spreads do not change."
+                    : "The last photo stays. The others go on the spread in front of this page, or on a new one."}
+                </li>
+                <li>
+                  <strong>Take off</strong> The first photo stays. The others
+                  are still in your library, and no other spread changes.
+                </li>
+              </ul>
+              <div className="modal-actions">
+                <button className="button" onClick={closeModal}>
+                  Cancel
+                </button>
+                <button
+                  className="button"
+                  onClick={() => {
+                    setModal(null);
+                    takePhotosOff(turned, pageChange.side);
+                  }}
+                >
+                  Take off
+                </button>
+                <button
+                  className="button primary"
+                  onClick={() => movePhotosOn(turned.id, pageChange.side)}
+                >
+                  {pageChange.side === "opening"
+                    ? "Move to next spread"
+                    : "Move to spread before"}
                 </button>
               </div>
             </>
