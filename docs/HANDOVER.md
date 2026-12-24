@@ -59,7 +59,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - Dragging uses pointer events (`src/photodrag.tsx`), not the drag and drop of the system: the Mac web view kept every drop for files, so the earlier version worked only in a browser. Placed photos (DEV-014, DEV-015) can use the same way.
 - A drop on a frame replaces its photo. A drop beside the frames or on a spread in the spread panel adds the photo. A selected photo takes the other selected ones along, and then they are added, also over a frame.
 - **Add to spread** appears in the Photos panel while photos are selected. A spread takes up to eight; the ones that do not fit stay selected and a message says so.
-- `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. This is not confirmed in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
+- `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
 ## DEV-006 Smart Layout
