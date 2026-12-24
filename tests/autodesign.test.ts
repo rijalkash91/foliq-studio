@@ -93,13 +93,13 @@ test("empty spreads are used first and new ones are added only for the rest", ()
     ["", 4, [3, 1]],
     ["ff", 4, [1, 1, 3, 1]],
     ["EeE", 5, [0, 3, 0, 2]],
-    ["o", 3, [2, 1]],
-    ["ofeC", 7, [2, 1, 3, 2, 1]],
+    ["o", 3, [1, 2]],
+    ["ofeC", 7, [1, 1, 3, 3, 1]],
     ["fC", 4, [1, 3, 1, 1]],
-    ["fc", 4, [1, 2, 2]],
+    ["fc", 4, [1, 3, 1]],
     ["fec", 3, [1, 3, 0]],
     ["c", 1, [1]],
-    ["c", 3, [1, 2]],
+    ["c", 3, [2, 1]],
   ] as [string, number, number[]][])
     assert.deepEqual(design(album(spec), count).counts, expected, spec);
 });

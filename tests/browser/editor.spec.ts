@@ -679,3 +679,27 @@ test("Auto design fills empty spreads before adding new ones, as one step", asyn
   await expect(title).toContainText("/ 8");
   expect(await counts()).toEqual(designed);
 });
+
+test("an empty opening page takes one photo, and three once it is a full spread", async ({
+  page,
+}) => {
+  const dock = page.getByRole("group", { name: "Layout controls" });
+  const first = page.locator(".spread-thumb").first();
+  const design = async () => {
+    await page.locator(".asset-tile").first().click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await dock.getByRole("button", { name: "Auto design" }).click();
+    await expect(page.locator(".toast")).toContainText("8 photos placed");
+  };
+  await first.click();
+  await dock.getByRole("button", { name: "Clear", exact: true }).click();
+  await design();
+  await expect(first.locator(".photo-frame")).toHaveCount(1);
+  await page.getByRole("button", { name: "Undo · ⌘Z" }).click();
+  await expect(first.locator(".photo-frame")).toHaveCount(0);
+
+  await first.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Full spread" }).click();
+  await design();
+  await expect(first.locator(".photo-frame")).toHaveCount(3);
+});

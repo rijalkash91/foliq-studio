@@ -4,8 +4,8 @@ import type { Asset, Project, Spread } from "./model.ts";
 /** The most spreads a project file may contain; see `validateProject`. */
 export const maxSpreads = 1000;
 const perSpread = 3;
-/** As many as one page of a full spread holds, on opening and closing pages. */
-const perSinglePage = 2;
+/** On opening and closing pages, chosen by the owner. */
+const perSinglePage = 1;
 
 export type AutoDesign = {
   spreads: Spread[];

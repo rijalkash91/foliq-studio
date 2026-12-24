@@ -57,7 +57,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 ## DEV-004 Auto Design fills empty spreads first
 
 - `planAutoDesign` in `src/autodesign.ts` is pure and tested on its own; `autoDesign` in `App.tsx` applies it as one undo step.
-- Photos go to the empty spreads in album order, then to new spreads. Three per full spread, two on an opening or closing page (what one page of a full spread holds).
+- Photos go to the empty spreads in album order, then to new spreads. Three per full spread, one on an opening or closing page (owner decision). Setting such a page to **Full spread**, in the inspector or with a right-click on its thumbnail, makes it take three.
 - Spreads with photos and locked spreads are not touched. Locking an empty spread keeps it blank; there is no separate marker.
 - New spreads go in front of a closing page at the end. The photos follow the final album order, so a filled closing page gets the last ones.
 - A filled spread keeps its title, background and layout number. New spreads use the first layout, as before.
