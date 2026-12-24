@@ -119,7 +119,8 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
-import { placeAt, usePhotoDrag } from "./photodrag";
+import { moveItems } from "./order.ts";
+import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
 import { arrange, placesKey, rankLayouts, suitsFrame } from "./smartlayout.ts";
@@ -170,6 +171,10 @@ const shortcuts: [string, string][] = [
   [
     mac ? "⌥← ⌥→ ⌥↑ ⌥↓" : "Alt+← → ↑ ↓",
     "Swap the selected photo with the one beside it",
+  ],
+  [
+    mac ? "⌥⇧← ⌥⇧→" : "Alt+Shift+← →",
+    "Move the spread, after clicking it in the panel",
   ],
   ["← →", "Previous or next spread"],
   ["↑ ↓", "Previous or next layout"],
@@ -1114,6 +1119,13 @@ export default function App() {
           ArrowDown: "down",
         } as const
       )[e.key];
+      // With Shift the spread moves, not the photo. Only after using the panel.
+      if (direction && e.altKey && e.shiftKey && !e.metaKey && !e.ctrlKey) {
+        if (preview || !usedSpreads.current) return;
+        e.preventDefault();
+        nudgeSpreads(direction === "left" || direction === "up" ? -1 : 1);
+        return;
+      }
       if (direction && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
         if (preview || !active) return;
         if (frame) e.preventDefault();
@@ -1833,6 +1845,45 @@ export default function App() {
       return { ...target, refused, misfit };
     },
   );
+  /** A spread that is dragged takes the other chosen ones along. */
+  const spreadsWith = (id: string) => {
+    const chosen = chosenSpreads.map((s) => s.id);
+    return chosen.length > 1 && chosen.includes(id) ? chosen : [id];
+  };
+  const movedSpreads = (id: string, target?: string, after?: boolean) =>
+    moveItems(
+      project.spreads,
+      spreadsWith(id),
+      after
+        ? project.spreads[project.spreads.findIndex((s) => s.id === target) + 1]
+            ?.id
+        : target,
+    );
+  const spreadDrag = usePhotoDrag(
+    (id, place) => {
+      const spreads =
+        place?.spreadId && movedSpreads(id, place.spreadId, place.after);
+      if (spreads) change({ ...project, spreads });
+    },
+    (x, y, id) => {
+      const gap = gapAt(x, y);
+      if (!gap) return;
+      const { spreadId, after } = gap.place;
+      return { ...gap, refused: !movedSpreads(id, spreadId, after) };
+    },
+  );
+  /** Moves the open or chosen spreads one place, with the keyboard. */
+  function nudgeSpreads(step: 1 | -1) {
+    if (!active) return;
+    const ids = spreadsWith(active.id);
+    const at = project.spreads.flatMap((s, i) =>
+      ids.includes(s.id) ? [i] : [],
+    );
+    const edge = step < 0 ? at[0] - 1 : at[at.length - 1] + 2;
+    if (edge < 0 || edge > project.spreads.length) return;
+    const spreads = moveItems(project.spreads, ids, project.spreads[edge]?.id);
+    if (spreads) change({ ...project, spreads });
+  }
   function addPhotos(ids: string[], spread = active) {
     if (!spread || preview) return;
     if (spread.locked) {
@@ -3447,6 +3498,23 @@ export default function App() {
                         e.preventDefault();
                         showPageContext(s.id, e.clientX, e.clientY);
                       }}
+                      onPointerDown={(e) => {
+                        // With these keys a press selects or asks for the menu.
+                        if (preview || e.metaKey || e.ctrlKey || e.shiftKey)
+                          return;
+                        spreadDrag.start(e, {
+                          id: s.id,
+                          count: spreadsWith(s.id).length,
+                          content: (
+                            <AlbumCanvas
+                              project={project}
+                              spread={s}
+                              urls={urls}
+                              photos={photos}
+                            />
+                          ),
+                        });
+                      }}
                       onClick={(e) =>
                         !preview && (e.metaKey || e.ctrlKey || e.shiftKey)
                           ? selectSpread(s.id, e.shiftKey)
@@ -3866,6 +3934,7 @@ export default function App() {
       </main>
       {photoDrag.ghost}
       {placedDrag.ghost}
+      {spreadDrag.ghost}
       {pageContext && (
         <div
           className="context-backdrop"

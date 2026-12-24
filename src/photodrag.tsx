@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import type { PointerEvent } from "react";
+import type { PointerEvent, ReactNode } from "react";
 
 /** Where a photo is dropped: a spread, and a frame when it is over one. */
-export type DropPlace = { spreadId?: string; frameId?: string };
+export type DropPlace = {
+  spreadId?: string;
+  frameId?: string;
+  /** For a spread that is dragged: behind this one instead of in front. */
+  after?: boolean;
+};
 
 type Target = {
   element: Element;
@@ -11,6 +16,8 @@ type Target = {
   refused?: boolean;
   /** The photo does not suit this frame: only with Control held. */
   misfit?: boolean;
+  /** The class that shows the place, if it is not the whole element. */
+  mark?: string;
 };
 
 const distance = 5;
@@ -25,6 +32,27 @@ export function placeAt(x: number, y: number): Target | null | undefined {
   }
   const thumb = under?.closest<HTMLElement>(".spread-thumb");
   return thumb && { element: thumb, place: { spreadId: thumb.dataset.id } };
+}
+
+/** The gap between two spreads of the spread panel that is nearest. */
+export function gapAt(x: number, y: number): Target | undefined {
+  const list = document.querySelector(".spread-list");
+  const box = list?.getBoundingClientRect();
+  if (!list || !box) return;
+  if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
+  const down = getComputedStyle(list).flexDirection === "column";
+  const thumbs = [...list.querySelectorAll<HTMLElement>(".spread-thumb")];
+  const next = thumbs.find((thumb) => {
+    const r = thumb.getBoundingClientRect();
+    return down ? y < r.top + r.height / 2 : x < r.left + r.width / 2;
+  });
+  const element = next ?? thumbs.at(-1);
+  if (!element) return;
+  return {
+    element,
+    place: { spreadId: element.dataset.id, after: !next },
+    mark: next ? "insert-before" : "insert-after",
+  };
 }
 
 /** Scrolls the spread panel when the pointer is near one of its ends. */
@@ -47,9 +75,9 @@ function scrollSpreads(x: number, y: number) {
 }
 
 /**
- * Drags photos of the library or the spread with the pointer. The drag and drop
- * of the system is not used: the web view of the Mac app keeps its drops for
- * files.
+ * Drags photos of the library or the spread, and spreads, with the pointer. The
+ * drag and drop of the system is not used: the web view of the Mac app keeps its
+ * drops for files.
  */
 export function usePhotoDrag(
   /** Without a place when the photo is dropped where it cannot go. */
@@ -65,6 +93,8 @@ export function usePhotoDrag(
     y: number;
     url?: string;
     count: number;
+    /** Shown instead of a photo. */
+    content?: ReactNode;
     misfit: boolean;
   } | null>(null);
   const drop = useRef(onDrop);
@@ -74,7 +104,7 @@ export function usePhotoDrag(
 
   function start(
     event: PointerEvent,
-    photo: { id: string; url?: string; count: number },
+    photo: { id: string; url?: string; count: number; content?: ReactNode },
   ) {
     if (event.button !== 0) return;
     stop.current?.();
@@ -88,11 +118,12 @@ export function usePhotoDrag(
     const aim = (next: typeof target) => {
       if (
         target?.element === next?.element &&
+        target?.mark === next?.mark &&
         !target?.misfit === !next?.misfit
       )
         return;
-      target?.element.classList.remove("drop-target", "misfit");
-      next?.element.classList.add("drop-target");
+      target?.element.classList.remove(target.mark ?? "drop-target", "misfit");
+      next?.element.classList.add(next.mark ?? "drop-target");
       next?.element.classList.toggle("misfit", !!next.misfit);
       target = next;
       setGhost((ghost) => ghost && { ...ghost, misfit: !!next?.misfit });
@@ -202,6 +233,7 @@ export function usePhotoDrag(
         aria-hidden
         style={{ left: ghost.x, top: ghost.y }}
       >
+        {ghost.content}
         {ghost.url && <img src={ghost.url} alt="" />}
         {ghost.count > 1 && <b>{ghost.count}</b>}
         {ghost.misfit && <small>Hold Control to place anyway</small>}

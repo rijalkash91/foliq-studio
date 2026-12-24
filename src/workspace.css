@@ -995,6 +995,40 @@ select:focus-visible {
 .photo-frame.drop-target {
   z-index: 3;
 }
+.app .spread-thumb {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* The line where a dragged spread goes, in the middle of the gap. */
+.spread-thumb.insert-before::before,
+.spread-thumb.insert-after::before {
+  position: absolute;
+  top: 0;
+  bottom: 27px;
+  left: -7px;
+  width: 3px;
+  content: "";
+  background: #9bd13a;
+  border-radius: 2px;
+}
+.spread-thumb.insert-after::before {
+  right: -7px;
+  left: auto;
+}
+.app.workspace-studio .spread-thumb.insert-before::before,
+.app.workspace-studio .spread-thumb.insert-after::before {
+  top: -9px;
+  right: 0;
+  bottom: auto;
+  left: 0;
+  width: auto;
+  height: 3px;
+}
+.app.workspace-studio .spread-thumb.insert-after::before {
+  top: auto;
+  bottom: -9px;
+}
 .photo-frame.drop-target.misfit {
   outline-color: #e5484d;
 }
@@ -1061,6 +1095,12 @@ select:focus-visible {
   border: 2px solid #c4f962;
   border-radius: 6px;
   opacity: 0.9;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+.drag-ghost .album-canvas {
+  width: 124px;
+  border-radius: 3px;
+  opacity: 0.92;
   box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
 }
 .drag-ghost.misfit img {

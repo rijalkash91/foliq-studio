@@ -62,6 +62,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## W1 Drag spreads in the spread panel
+
+From the owner's list of 24 December 2026; the spec has no task ID for it.
+
+- A spread is dragged in the panel, in both workspaces. A line shows the gap it goes to, only while dragging. Chosen spreads go together and keep their order among themselves (`moveItems` in `src/order.ts`). One undo step; the open spread stays open.
+- It uses the pointer drag of the photos (`src/photodrag.tsx`, `gapAt`), not the drag and drop of the system. Escape, or a release outside the panel, changes nothing. Pressing with ⌘, Ctrl or Shift still selects.
+- Option+Shift and an arrow key (Alt+Shift) move the open or chosen spreads one place, after the panel was used. Option and an arrow alone stay with the photos (DEV-014).
+- A locked spread can be moved: the lock protects its content, as in the Storyboard. Opening and closing pages are not held at the ends either.
+
 ## DEV-007 Keep manual choices
 
 Confirmed by the owner in the Mac app on 24 December 2026 (build `514cd99`).
