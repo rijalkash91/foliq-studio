@@ -125,7 +125,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 - On desktop Foliq opens with a start screen (`src/Projects.tsx`): continue with the open project, New project, Open project, and up to 12 recent files. Project menu > **Recent projects…** shows it again. A checkbox turns it off at launch (`foliq-projects-at-launch` in localStorage).
 - The recovered project is loaded behind the screen as before, and autosave keeps working there.
-- `src-tauri/src/recent.rs` keeps the paths in `recent-projects.json` in the app data folder. A file is added when it is saved or adopted, not when it is only read. Backup copies are not listed.
+- `src-tauri/src/recent.rs` keeps the paths in `recent-projects.json` in the app data folder. A file is added when it is saved or adopted, not when it is only read. Backup copies are not listed. The open project is listed too, marked **Open now**; the owner found an empty list confusing.
 - The webview gets a file name, folder name, date and ID, never a path. `open_recent` opens only files in the list and then takes the same steps as `open_project`, including the question about unsaved work.
 - A file that is not there stays listed but disabled, because its drive may come back. The list is read again when the window gets focus. Removing an entry never touches the file.
 - Browser tests turn the screen off by default; `launch()` in `project.spec.ts` turns it on.

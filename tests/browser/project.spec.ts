@@ -1093,13 +1093,21 @@ test("Foliq opens with the recent projects, and one click opens another", async 
   await launch(page);
   await expect(start(page)).toContainText("Continue with “A day to remember”");
   await expect(start(page)).toContainText("Saved to Wedding.foliq");
-  // The open project is not listed a second time.
-  await expect(start(page).getByRole("listitem")).toHaveCount(2);
+  await expect(start(page).getByRole("listitem")).toHaveCount(3);
+  // The open project is marked, cannot be removed, and is not read again.
+  const open = start(page).getByRole("button", { name: /^Wedding Open now/ });
+  await expect(
+    start(page).getByRole("button", { name: "Remove Wedding" }),
+  ).toHaveCount(0);
+  await open.click();
+  await expect(start(page)).toHaveCount(0);
+  await expect(title(page, "A day to remember")).toBeVisible();
+  await menu(page, "Recent projects…");
   await expect(
     start(page).getByRole("button", { name: /^Gone Not found/ }),
   ).toBeDisabled();
   await start(page).getByRole("button", { name: "Remove Gone" }).click();
-  await expect(start(page).getByRole("listitem")).toHaveCount(1);
+  await expect(start(page).getByRole("listitem")).toHaveCount(2);
   expect((await native(page)).recent.map((item) => item.id)).toEqual(["r1"]);
 
   await start(page)

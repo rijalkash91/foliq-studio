@@ -45,7 +45,6 @@ export function Projects({
       window.removeEventListener("focus", load);
     };
   }, [id, busy]);
-  const others = recent?.filter((item) => !item.current);
   return (
     <>
       <button className="project-continue" disabled={busy} onClick={onContinue}>
@@ -64,23 +63,26 @@ export function Projects({
         </button>
       </div>
       <h3 className="recent-heading">Recent projects</h3>
-      {!others?.length ? (
+      {!recent?.length ? (
         <p className="recent-empty">
-          {others
+          {recent
             ? "Projects you save or open are listed here."
             : "Looking for your projects…"}
         </p>
       ) : (
         <ul className="recent-list">
-          {others.map((item) => (
+          {recent.map((item) => (
             <li key={item.id}>
               <button
                 className="recent-open"
-                disabled={busy || item.missing}
-                onClick={() => onOpenRecent(item)}
+                disabled={busy || (item.missing && !item.current)}
+                onClick={() =>
+                  item.current ? onContinue() : onOpenRecent(item)
+                }
               >
                 <strong>{label(item.name)}</strong>
                 <small>
+                  {item.current && <b>Open now · </b>}
                   {item.missing
                     ? `Not found in “${item.folder}”. It was moved or deleted, or its drive is disconnected.`
                     : [
@@ -95,18 +97,20 @@ export function Projects({
                         .join(" · ")}
                 </small>
               </button>
-              <button
-                className="icon-button"
-                aria-label={`Remove ${label(item.name)} from this list`}
-                title="Remove from this list. The file is not deleted."
-                disabled={busy}
-                onClick={() => {
-                  setRecent(recent!.filter((other) => other !== item));
-                  void forgetRecent(item.id).catch(() => {});
-                }}
-              >
-                <X size={15} />
-              </button>
+              {!item.current && (
+                <button
+                  className="icon-button"
+                  aria-label={`Remove ${label(item.name)} from this list`}
+                  title="Remove from this list. The file is not deleted."
+                  disabled={busy}
+                  onClick={() => {
+                    setRecent(recent.filter((other) => other !== item));
+                    void forgetRecent(item.id).catch(() => {});
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              )}
             </li>
           ))}
         </ul>

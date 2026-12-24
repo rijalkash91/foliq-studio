@@ -2080,6 +2080,10 @@ select:focus-visible {
   font-size: 11px;
   line-height: 16px;
 }
+.recent-open small b {
+  color: var(--text);
+  font-weight: 600;
+}
 .project-start {
   display: grid;
   grid-template-columns: 1fr 1fr;
