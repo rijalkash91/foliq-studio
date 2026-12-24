@@ -64,7 +64,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 ## Layouts in the shape of the photos, and a warning for photos that do not suit a frame
 
-Asked for by the owner on 24 December 2026.
+Asked for by the owner on 24 December 2026, who then confirmed it in the Mac app (build `ce4ac0e`), together with DEV-015 and the new layout after removing a photo.
 
 - `src/ratiolayout.ts` makes layouts from the shapes of the photos on a spread: rows or columns on each page, sized so that nothing is cropped. `rankLayouts` offers up to eight of them (named **Photo ratio**) next to the fixed ones. Their cost is only for empty paper and very small photos, so they normally come first. Auto design, removing and moving photos use the same ranking.
 - Their layout numbers start at 18 (`firstRatioLayout`) and count through the list for the photos in their order; `relayout` makes the same places again. The file format is unchanged. An older build opens such a spread as it is and only uses a fixed layout when it lays it out again.
