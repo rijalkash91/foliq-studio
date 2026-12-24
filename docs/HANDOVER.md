@@ -54,6 +54,14 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
 
+## Photos from the library to a spread
+
+- Dragging uses pointer events (`src/photodrag.tsx`), not the drag and drop of the system: the Mac web view kept every drop for files, so the earlier version worked only in a browser. Placed photos (DEV-014, DEV-015) can use the same way.
+- A drop on a frame replaces its photo. A drop beside the frames or on a spread in the spread panel adds the photo. A selected photo takes the other selected ones along, and then they are added, also over a frame.
+- **Add to spread** appears in the Photos panel while photos are selected. A spread takes up to eight; the ones that do not fit stay selected and a message says so.
+- `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. This is not confirmed in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
+- Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
+
 ## DEV-006 Smart Layout
 
 - All layouts, the Studio panel and the ↑ ↓ steps list the layouts by how well they suit the photos, best first. **Best fit** may exchange photos; **Keep order** does not. The choice is kept on the device in `foliq-arrangement`, Best fit at first. Sorting switches to Keep order and says so.

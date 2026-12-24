@@ -1,6 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState, useMemo } from "react";
-import type { DragEvent, PointerEvent, ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -117,6 +117,7 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
+import { usePhotoDrag } from "./photodrag.tsx";
 import { arrange, placesKey, rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
 import SortMenu from "./SortMenu.tsx";
@@ -217,7 +218,14 @@ function Photo({
   className?: string;
 }) {
   return url ? (
-    <img className={className} src={url} alt={alt} loading="lazy" />
+    <img
+      className={className}
+      src={url}
+      alt={alt}
+      loading="lazy"
+      // The tile around it is dragged, not the picture itself.
+      draggable={false}
+    />
   ) : (
     <div className={`missing-image ${className ?? ""}`}>
       <CircleAlert size={14} />
@@ -268,7 +276,6 @@ function AlbumCanvas({
   guides = false,
   onSelect,
   onCrop,
-  onDropAsset,
   paperSize,
 }: {
   project: Project;
@@ -280,7 +287,6 @@ function AlbumCanvas({
   guides?: boolean;
   onSelect?: (id: string) => void;
   onCrop?: (id: string, crop: Crop) => void;
-  onDropAsset?: (assetId: string, frameId?: string) => void;
   paperSize?: { width: number; height: number };
 }) {
   const drag = useRef<{
@@ -350,13 +356,6 @@ function AlbumCanvas({
     drag.current = null;
     setDraft(null);
   };
-  const drop = (event: DragEvent, frameId?: string) => {
-    if (!interactive) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const id = event.dataTransfer.getData("text/foliq-asset");
-    if (id) onDropAsset?.(id, frameId);
-  };
   return (
     <div
       className={`album-canvas ${interactive ? "interactive" : ""}`}
@@ -368,8 +367,6 @@ function AlbumCanvas({
           ? { width: paperSize.width, height: paperSize.height }
           : {}),
       }}
-      onDragOver={(e) => interactive && e.preventDefault()}
-      onDrop={(e) => drop(e)}
       aria-label={spread.title}
     >
       {spread.side !== "spread" && (
@@ -386,6 +383,7 @@ function AlbumCanvas({
         return (
           <div
             key={f.id}
+            data-id={f.id}
             className={`photo-frame ${selected === f.id && interactive ? "selected" : ""}`}
             style={{
               left: `${f.x * 100}%`,
@@ -409,8 +407,6 @@ function AlbumCanvas({
               drag.current = null;
               setDraft(null);
             }}
-            onDragOver={(e) => interactive && e.preventDefault()}
-            onDrop={(e) => drop(e, f.id)}
           >
             {a ? (
               <CropImage
@@ -1642,9 +1638,26 @@ export default function App() {
     }
     addPhotos([assetId]);
   }
-  function addPhotos(ids: string[]) {
-    if (!active || active.locked || preview) return;
-    const room = 8 - active.frames.length;
+  /** A photo that is dragged takes the other selected ones along. */
+  function dropOnSpread(assetId: string, spread = active, frameId?: string) {
+    const ids = selectedAssets.includes(assetId) ? selectedAssets : [assetId];
+    if (frameId && ids.length === 1) dropAsset(assetId, frameId);
+    else addPhotos(ids, spread);
+  }
+  const photoDrag = usePhotoDrag((id, { spreadId, frameId }) =>
+    dropOnSpread(
+      id,
+      project.spreads.find((s) => s.id === spreadId) ?? active,
+      frameId,
+    ),
+  );
+  function addPhotos(ids: string[], spread = active) {
+    if (!spread || preview) return;
+    if (spread.locked) {
+      notify("This spread is locked. Unlock it to add photos.");
+      return;
+    }
+    const room = 8 - spread.frames.length;
     const add = ids
       .slice(0, room)
       .map((id) => project.assets.find((a) => a.id === id))
@@ -1654,9 +1667,9 @@ export default function App() {
       return;
     }
     const next = {
-      ...active,
+      ...spread,
       frames: [
-        ...active.frames,
+        ...spread.frames,
         ...add.map((a) => ({
           id: uid(),
           assetId: a.id,
@@ -1668,8 +1681,14 @@ export default function App() {
         })),
       ],
     };
-    changeSpread(relayout(next, project, active.layout));
-    setSelectedAssets([]);
+    changeSpread(relayout(next, project, spread.layout));
+    if (spread.id !== active?.id) navigate(spread.id);
+    // The ones that did not fit stay selected for another spread.
+    setSelectedAssets(ids.slice(room));
+    if (ids.length > room)
+      notify(
+        `${add.length} of ${ids.length} photos added. A spread holds up to 8; the others are still selected.`,
+      );
   }
   /** Reads the capture times that are not known yet from the original photos. */
   async function readCaptureTimes(assets: Asset[]) {
@@ -2142,6 +2161,20 @@ export default function App() {
     setPageContext(null);
   }
   useEffect(() => {
+    // Without this the app window would open a file that is dropped on it.
+    const refuse = (e: globalThis.DragEvent) => {
+      if (!e.dataTransfer?.types.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", refuse);
+    window.addEventListener("drop", refuse);
+    return () => {
+      window.removeEventListener("dragover", refuse);
+      window.removeEventListener("drop", refuse);
+    };
+  }, []);
+  useEffect(() => {
     document
       .querySelector(".spread-thumb.active")
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -2233,6 +2266,20 @@ export default function App() {
       (filter !== "unused" || !used.has(a.id)) &&
       a.filename.toLowerCase().includes(search.toLowerCase()),
   );
+  const addSelected = (
+    <button
+      className="library-import add-selected button primary"
+      onClick={() => addPhotos(selectedAssets)}
+      disabled={!active || active.locked || preview}
+      title={
+        active?.locked
+          ? "Unlock the spread to add photos"
+          : "Add the selected photos to the open spread"
+      }
+    >
+      <Plus size={17} /> Add to spread
+    </button>
+  );
   const assetPanel = (
     <section
       ref={library}
@@ -2246,9 +2293,12 @@ export default function App() {
           Photos <small>{project.assets.length}</small>
         </span>
         {workspace === "studio" && !!selectedAssets.length && (
-          <small className="tray-selected">
-            {selectedAssets.length} selected
-          </small>
+          <>
+            <small className="tray-selected">
+              {selectedAssets.length} selected
+            </small>
+            {addSelected}
+          </>
         )}
         <button
           className="tray-import"
@@ -2310,13 +2360,20 @@ export default function App() {
         {filteredAssets.map((a, i) => (
           <button
             key={a.id}
-            draggable={!preview}
-            onDragStart={(e) =>
-              e.dataTransfer.setData("text/foliq-asset", a.id)
+            draggable={false}
+            onPointerDown={(e) =>
+              !preview &&
+              photoDrag.start(e, {
+                id: a.id,
+                url: urls[a.version],
+                count: selectedAssets.includes(a.id)
+                  ? selectedAssets.length
+                  : 1,
+              })
             }
             aria-pressed={selectedAssets.includes(a.id)}
             className={`asset-tile ${selectedAssets.includes(a.id) ? "chosen" : ""}`}
-            title={`${a.filename} · ${a.width} × ${a.height}\nDrag to a frame, or double-click to add`}
+            title={`${a.filename} · ${a.width} × ${a.height}\nDrag to a spread or a frame, or double-click to add`}
             onClick={() =>
               setSelectedAssets((prev) =>
                 prev.includes(a.id)
@@ -2364,25 +2421,22 @@ export default function App() {
           </div>
         )}
       </div>
-      <button
-        className="library-import button"
-        onClick={() => choosePhotoFiles()}
-        disabled={!!busy}
-      >
-        <Plus size={17} /> Import photos
-      </button>
+      {selectedAssets.length && workspace !== "studio" ? (
+        addSelected
+      ) : (
+        <button
+          className="library-import button"
+          onClick={() => choosePhotoFiles()}
+          disabled={!!busy}
+        >
+          <Plus size={17} /> Import photos
+        </button>
+      )}
       <div className="library-footer">
         {selectedAssets.length ? (
-          <>
-            <span>{selectedAssets.length} selected</span>
-            <button
-              onClick={() => addPhotos(selectedAssets)}
-              disabled={!active || active.locked || preview}
-              className="text-button"
-            >
-              Add to spread <Plus size={13} />
-            </button>
-          </>
+          <span className="library-selected">
+            {selectedAssets.length} selected
+          </span>
         ) : (
           <>
             <span>
@@ -2743,7 +2797,6 @@ export default function App() {
                             setStudioInspectorOpen(true);
                         }}
                         onCrop={updateCrop}
-                        onDropAsset={dropAsset}
                         paperSize={paperFit.size}
                       />
                     ) : (
@@ -3158,6 +3211,7 @@ export default function App() {
                           ? selectSpread(s.id, e.shiftKey)
                           : navigate(s.id)
                       }
+                      data-id={s.id}
                       title={`${s.title}${s.locked ? " · Locked" : ""}`}
                     >
                       <div>
@@ -3569,6 +3623,7 @@ export default function App() {
           </section>
         )}
       </main>
+      {photoDrag.ghost}
       {pageContext && (
         <div
           className="context-backdrop"

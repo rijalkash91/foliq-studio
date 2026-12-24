@@ -737,7 +737,7 @@ select:focus-visible {
   font-size: 10px;
   color: var(--green);
 }
-.app .library-footer > span:last-child {
+.app .library-footer > span:last-child:not(.library-selected) {
   display: none;
 }
 .app .text-button {
@@ -979,6 +979,57 @@ select:focus-visible {
 .app .horizontal .library-footer,
 .app .horizontal .library-import {
   display: none;
+}
+.app .horizontal .panel-title .add-selected {
+  display: inline-flex;
+  min-height: 30px;
+  margin: 0;
+  padding: 0 12px;
+}
+.app .spread-thumb.drop-target > div,
+.album-canvas.drop-target,
+.photo-frame.drop-target {
+  outline: 3px solid #9bd13a;
+  outline-offset: -1px;
+}
+.photo-frame.drop-target {
+  z-index: 3;
+}
+.dragging-photo,
+.dragging-photo * {
+  cursor: grabbing !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drag-ghost {
+  position: fixed;
+  z-index: 90;
+  width: 84px;
+  height: 64px;
+  pointer-events: none;
+  transform: translate(8px, 8px);
+}
+.drag-ghost img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 2px solid #c4f962;
+  border-radius: 6px;
+  opacity: 0.9;
+  box-shadow: 0 6px 18px rgb(0 0 0 / 35%);
+}
+.drag-ghost b {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  min-width: 20px;
+  padding: 0 5px;
+  color: #193f2b;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+  background: #c4f962;
+  border-radius: 10px;
 }
 .app .tray-filter {
   margin-left: auto;

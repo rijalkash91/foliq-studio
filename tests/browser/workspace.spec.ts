@@ -524,3 +524,67 @@ test("Help lists the shortcuts of this version", async ({ page }) => {
   // New and Open have no shortcut in the browser.
   await expect(help).not.toContainText("New project");
 });
+
+for (const name of ["Essentials", "Studio"])
+  test(`${name}: selected photos go on a spread with a button or by dragging`, async ({
+    page,
+  }) => {
+    await choose(page, name);
+    const thumbs = page.locator(".spread-thumb");
+    const tiles = page.locator(".asset-tile");
+    const count = (n: number) => thumbs.nth(n).locator(".photo-frame").count();
+    const add = page.getByRole("button", { name: "Add to spread" });
+    await thumbs.nth(1).click();
+    const [second, third] = [await count(1), await count(2)];
+    await expect(add).toHaveCount(0);
+
+    // The button adds all selected photos, as one step.
+    await tiles.nth(3).click();
+    await tiles.nth(4).click();
+    await add.click();
+    await expect(thumbs.nth(1).locator(".photo-frame")).toHaveCount(second + 2);
+    await expect(add).toHaveCount(0);
+    const undo = page.getByRole("button", { name: "Undo · ⌘Z", exact: true });
+    await undo.click();
+    await expect(thumbs.nth(1).locator(".photo-frame")).toHaveCount(second);
+
+    // A dragged photo takes the other selected ones along, and the spread opens.
+    await tiles.nth(5).click();
+    await tiles.nth(6).click();
+    await tiles.nth(5).dragTo(thumbs.nth(2));
+    await expect(thumbs.nth(2).locator(".photo-frame")).toHaveCount(third + 2);
+    await expect(thumbs.nth(2)).toHaveAttribute("aria-current", "true");
+    await expect(page.locator(".drop-target")).toHaveCount(0);
+
+    // On the canvas, next to the photos, it is added.
+    await tiles.nth(0).dragTo(page.getByTestId("active-paper"), {
+      targetPosition: { x: 4, y: 4 },
+    });
+    await expect(thumbs.nth(2).locator(".photo-frame")).toHaveCount(third + 3);
+
+    // Escape or a release elsewhere changes nothing, and selects nothing.
+    const box = (await tiles.nth(0).boundingBox())!;
+    const paper = (await page.getByTestId("active-paper").boundingBox())!;
+    for (const cancel of [true, false]) {
+      await page.mouse.move(box.x + 20, box.y + 20);
+      await page.mouse.down();
+      await page.mouse.move(paper.x + 50, paper.y + 50, { steps: 4 });
+      await expect(page.locator(".drag-ghost")).toBeVisible();
+      await expect(page.locator(".drop-target")).toHaveCount(1);
+      if (cancel) await page.keyboard.press("Escape");
+      else await page.mouse.move(paper.x + 50, 10, { steps: 2 });
+      await expect(page.locator(".drop-target")).toHaveCount(0);
+      await page.mouse.up();
+      await expect(page.locator(".drag-ghost")).toHaveCount(0);
+      await expect(page.locator(".asset-tile.chosen")).toHaveCount(0);
+    }
+    await expect(thumbs.nth(2).locator(".photo-frame")).toHaveCount(third + 3);
+
+    // What does not fit stays selected.
+    await tiles.first().click();
+    await page.keyboard.press("ControlOrMeta+a");
+    await add.click();
+    await expect(thumbs.nth(2).locator(".photo-frame")).toHaveCount(8);
+    await expect(page.locator(".toast")).toContainText("of 8 photos added");
+    await expect(page.locator(".asset-tile.chosen")).toHaveCount(third + 3);
+  });
