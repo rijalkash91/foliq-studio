@@ -256,11 +256,15 @@ impl Photos {
             .collect()
     }
 
-    fn link_new(&self, id: &str, path: &Path) -> Result<Linked, String> {
+    pub(crate) fn link_new(&self, id: &str, path: &Path) -> Result<Linked, String> {
         if id.is_empty() || self.get(id).is_some() {
             return Err("The photo could not be linked.".into());
         }
         self.link(id, path).map_err(|error| error.describe(path))
+    }
+
+    pub(crate) fn unlink(&self, id: &str) {
+        lock(&self.links).remove(id);
     }
 
     fn refresh(&self, from: &str, id: &str) -> Result<Linked, String> {

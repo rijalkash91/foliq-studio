@@ -1,8 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { LinkedPhotos } from "./photos.ts";
 
-/** `save` reuses the project's own file; `saveAs` always asks for a new one. */
-export type SaveMode = "save" | "saveAs";
+/**
+ * `save` reuses the project's own file; `saveAs` always asks for a new one.
+ * `convert` uses the place chosen in `convertProject`.
+ */
+export type SaveMode = "save" | "saveAs" | "convert";
 export type ProjectSaveResult =
   { status: "saved"; name: string; revision: number } | { status: "cancelled" };
 /**
@@ -51,7 +54,7 @@ export async function saveProject(
     throw nativeError(error);
   }
 }
-function nativeError(error: unknown): Error {
+export function nativeError(error: unknown): Error {
   if (error && typeof error === "object" && "code" in error) {
     const { code, message } = error as ProjectSaveError;
     return new ProjectSaveError(code, message);

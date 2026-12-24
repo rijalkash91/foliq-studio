@@ -1,4 +1,5 @@
 use crate::{
+    convert::Conversion,
     linked::{self, FormatError, Kind},
     photos::{Link, Photos, Status},
     save::{choose_target, describe, write_atomic},
@@ -116,24 +117,26 @@ pub struct SaveError {
     message: String,
 }
 impl SaveError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
         }
     }
-    fn io(error: &io::Error) -> Self {
+    pub(crate) fn io(error: &io::Error) -> Self {
         Self::new("failed", describe(error))
     }
 }
 
 /// Saves the project to its own file. Asks for a destination on the first save
 /// and for `saveAs`; later saves write to the same file without a dialog.
+/// `convert` uses the destination from `begin_conversion`.
 #[tauri::command]
 pub async fn save_project(
     window: WebviewWindow,
     session: State<'_, ProjectSession>,
     photos: State<'_, Photos>,
+    conversion: State<'_, Conversion>,
     request: Request<'_>,
 ) -> Result<Outcome, SaveError> {
     let InvokeBody::Raw(data) = request.body() else {
@@ -152,6 +155,18 @@ pub async fn save_project(
     let mode = match header("x-save-mode").as_deref() {
         Some("save") => Mode::Save,
         Some("saveAs") => Mode::SaveAs,
+        Some("convert") => {
+            let target = conversion.target().ok_or_else(invalid)?;
+            let document = Document {
+                project_id: &project_id,
+                revision,
+                data,
+                photos: Some(&photos),
+            };
+            let outcome = session.save(&document, Mode::SaveAs, || Ok(Some(target)))?;
+            conversion.finish();
+            return Ok(outcome);
+        }
         _ => return Err(invalid()),
     };
     let photos = match header("x-project-format").as_deref() {
@@ -440,7 +455,7 @@ fn check_revision(current: &Destination, document: &Document) -> Result<(), Save
 /// Projects from earlier versions contain the only copy of their photographs,
 /// so a linked project must not replace one, even if the user agreed in the
 /// save dialog. A file from a newer version is protected too.
-fn check_format(target: &Path, linked: bool) -> Result<(), SaveError> {
+pub(crate) fn check_format(target: &Path, linked: bool) -> Result<(), SaveError> {
     let data = match fs::read(target) {
         Ok(data) => data,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -479,7 +494,7 @@ fn stamp(path: &Path) -> io::Result<Stamp> {
 }
 
 /// Keeps a suggested name inside the chosen folder and visible in Finder.
-fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| if c.is_control() || "/\\:".contains(c) { '-' } else { c })

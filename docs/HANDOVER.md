@@ -43,20 +43,20 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `src/close.ts` reports unsaved work with `set_unsaved`. `src-tauri/src/close.rs` holds a close request back only while that is true, so a webview that failed to start cannot trap the user.
 - Tauri has no event for ⌘Q, the Dock or logging out. `close::macos::install` adds `applicationShouldTerminate:` to the app delegate through `objc2`, which Tauri already used. Check this again when Tauri or tao is upgraded.
 
-## V0.3.2 Linked originals (in progress)
+## V0.3.2 Linked originals (complete)
 
 Approved plan: a JSON project file with a new format version that holds the design and links to the photographs, not their bytes. Old portable files stay readable and are never overwritten with the new format.
 
 - **a. Show and export from disk: done.** `src-tauri/src/photos.rs` serves a linked photograph as `foliq-photo://localhost/<id>`. It only reads, refuses files that changed or are not JPEG, PNG or WebP, and never tells the webview a path.
 - **b. Format and fixtures: done.** `src-tauri/src/linked.rs` writes and reads the format in [PROJECT_FORMAT.md](PROJECT_FORMAT.md). Frozen samples are in `tests/fixtures`: `portable-v1.foliq` and the folder `linked-v1`. Never regenerate them; add a new sample when a format changes.
 - **c. Import, Save, Open and photo states: done.** See below.
-- d. Convert an old project; its photographs are copied beside the new project.
+- **d. Convert an old project: done.** Its photographs are copied beside the new project. See below.
 
 Decisions by the owner: photographs from old projects are copied, a photograph overwritten by Lightroom is marked Changed until Refresh, and the extension stays `.foliq`.
 
 How c works:
 
-- A desktop project is linked unless it already contains originals (`isLinked` in `src/photos.ts`). A project never mixes both. Projects opened from a portable file keep storing copies until d.
+- A desktop project is linked unless it already contains originals (`isLinked` in `src/photos.ts`). A project never mixes both. Projects opened from a portable file keep storing copies until the owner converts them.
 - The webview knows a photograph by its asset version. It chooses files with `choose_photos` and `link_photo`, which use positions and IDs, never paths. Paths are kept in `photo-links.json` in the app data folder, so recovered work still finds its photographs.
 - For a linked project the webview sends only the design to `save_project`; Rust adds the links for the chosen place. `open_project` returns the design and photo states, and `adopt_project` takes over the links.
 - `check_format` refuses to save one format over a file in the other, even if the user agreed in the save dialog.
@@ -64,6 +64,15 @@ How c works:
 - Refresh on a Changed photograph links the file in its place as a new version and keeps the crop. Otherwise it asks for a file. Undo returns to the old version, which then shows as Changed.
 - **Save a backup copy** still writes a portable file with the originals.
 - WebKit refuses to export a canvas with a linked photograph unless it was loaded with `crossOrigin = "anonymous"`; `readImage` does that. Playwright cannot catch a mistake here; use `photo_check` or the app.
+
+How d works:
+
+- **Convert to linked photos…** is in the Project menu only while the project contains its originals. `src/convert.ts` runs the steps and `src-tauri/src/convert.rs` does all file work.
+- `begin_conversion` asks for the new file and creates `<name> Photos` beside it, or `<name> Photos 2` if that exists. `convert_photo` writes one original at a time, reads it back and compares checksums. `save_project` with mode `convert` writes the linked file last.
+- An existing portable file is refused as the destination, so the old project always stays as it is.
+- Cancel, Stop or any failure removes exactly the copies that were made, and the folder only if it is then empty. Force Quit during copying leaves the unfinished folder behind; the old project is not affected.
+- Asset versions stay the same, so Undo still works. Undo steps that use a photograph outside the current project are cleared, because a project never mixes both kinds.
+- Sample photographs in older projects have a label such as `bundled-celebration` instead of a checksum. Conversion fills in the real one.
 
 ## Run and check
 

@@ -22,6 +22,10 @@ type Native = {
   chosen: string[];
   links: Record<string, { filename: string; status: string }>;
   checks: number;
+  copies: string[];
+  target: string | null;
+  failCopy: number;
+  slowCopy: boolean;
 };
 const native = (page: Page) =>
   page.evaluate(
@@ -64,6 +68,10 @@ test.beforeEach(async ({ page }) => {
           chosen: [],
           links: {},
           checks: 0,
+          copies: [],
+          target: null,
+          failCopy: 0,
+          slowCopy: false,
         }),
       );
     localStorage.setItem("foliq-workspace", "studio");
@@ -146,6 +154,33 @@ test.beforeEach(async ({ page }) => {
           ),
         );
       }
+      if (command === "begin_conversion") {
+        state.asked.push(data.name);
+        state.target = state.dialogs.shift() ?? null;
+        return done(state.target && "Wedding Photos");
+      }
+      if (command === "convert_photo") {
+        if (state.slowCopy) await new Promise((done) => setTimeout(done, 400));
+        const id = decodeURIComponent(options.headers["x-photo-id"]),
+          filename = decodeURIComponent(options.headers["x-file-name"]);
+        if (state.copies.length + 1 === state.failCopy)
+          throw { code: "failed", message: "The disk is full." };
+        state.copies.push(filename);
+        state.links[id] = { filename, status: "ready" };
+        const digest = await crypto.subtle.digest("SHA-256", data);
+        return done({
+          bytes: data.length,
+          fingerprint: Array.from(new Uint8Array(digest), (b) =>
+            b.toString(16).padStart(2, "0"),
+          ).join(""),
+        });
+      }
+      if (command === "cancel_conversion") {
+        state.copies = [];
+        state.links = {};
+        state.target = null;
+        return done(undefined);
+      }
       if (command === "read_photo")
         return (await fetch("/demo/celebration.jpg")).arrayBuffer();
       if (command === "adopt_project") {
@@ -173,10 +208,18 @@ test.beforeEach(async ({ page }) => {
         saved.assets.some((a: any) => !a.source && !(a.version in state.links))
       )
         throw "a photograph has no link";
+      if (
+        mode === "convert" &&
+        saved.assets.some((a: any) => !/^[0-9a-f]{64}$/.test(a.fingerprint))
+      )
+        throw "a photograph has no checksum";
       if (saved.id !== id || saved.revision !== revision)
         throw "the headers do not describe the data";
       if (state.error) throw state.error;
-      let name = state.file?.id === id && mode === "save" && state.file.name;
+      let name: string | null | false =
+        mode === "convert"
+          ? state.target
+          : state.file?.id === id && mode === "save" && state.file.name;
       if (!name) {
         state.asked.push(header("x-file-name"));
         name = state.dialogs.shift() ?? false;
@@ -775,4 +818,103 @@ test("a project that contains its originals keeps doing so", async ({
   expect((await native(page)).saves).toMatchObject([
     { format: "portable", name: "Old.foliq" },
   ]);
+});
+
+const openOld = async (page: Page) => {
+  const old = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/portable-v1.foliq", import.meta.url),
+      "utf8",
+    ),
+  );
+  // As in projects that still contain the sample photos.
+  Object.assign(old.project.assets[0], {
+    bytes: 0,
+    fingerprint: "bundled-celebration",
+  });
+  const text = JSON.stringify(old);
+  await setNative(page, { opens: [{ name: "Old.foliq", text }] });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect(title(page, "Fixture album")).toBeVisible();
+};
+const convertNow = (page: Page) =>
+  page
+    .getByRole("button", { name: "Choose where to save…", exact: true })
+    .click();
+const linkedFooter = (page: Page) => page.getByText("Linked to your folders");
+
+test("an old project becomes a linked one in a new file", async ({ page }) => {
+  await openOld(page);
+  await rename(page, "Before");
+  await setNative(page, { dialogs: ["Wedding.foliq"] });
+  await menu(page, "Convert to linked photos…");
+  await expect(page.getByRole("dialog")).toContainText(
+    "Old.foliq stays as it is",
+  );
+  await convertNow(page);
+  await expect(page.locator(".toast")).toContainText(
+    "Saved to Wedding.foliq. Its photos are in “Wedding Photos”.",
+  );
+  await expect(status(page)).toHaveText("Saved");
+  await expect(linkedFooter(page)).toBeAttached();
+  const state = await native(page);
+  expect(state.asked).toEqual(["Fixture album linked.foliq"]);
+  expect(state.copies.length).toBeGreaterThan(0);
+  expect(state.saves).toMatchObject([
+    { mode: "convert", format: "linked", name: "Wedding.foliq" },
+  ]);
+  // The same photos, so earlier edits can still be undone and saved.
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(status(page)).toHaveText("Unsaved changes");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(status(page)).toHaveText("Saved");
+  expect((await native(page)).saves[1]).toMatchObject({
+    mode: "save",
+    format: "linked",
+    name: "Wedding.foliq",
+  });
+  await page.reload();
+  await expect(linkedFooter(page)).toBeAttached();
+  await expect(status(page)).toHaveText("Saved");
+  await page.getByLabel("Project menu", { exact: true }).click();
+  await expect(
+    page.getByRole("menuitem", { name: "Convert to linked photos…" }),
+  ).toHaveCount(0);
+});
+
+test("a cancelled, failed or stopped conversion leaves the project alone", async ({
+  page,
+}) => {
+  await openOld(page);
+  const unchanged = async () => {
+    await expect(page.getByText("Stored locally")).toBeAttached();
+    await expect(status(page)).toHaveText("Saved");
+    await expect(status(page)).toHaveAttribute("title", "Saved to Old.foliq");
+    expect(await native(page)).toMatchObject({ copies: [], saves: [] });
+  };
+  await menu(page, "Convert to linked photos…");
+  await convertNow(page);
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeVisible();
+  await unchanged();
+
+  await setNative(page, { dialogs: ["Wedding.foliq"], failCopy: 2 });
+  await convertNow(page);
+  await expect(page.locator(".toast")).toContainText("The disk is full.");
+  await unchanged();
+
+  await setNative(page, {
+    dialogs: ["Wedding.foliq"],
+    failCopy: 0,
+    slowCopy: true,
+  });
+  await convertNow(page);
+  await expect(page.getByRole("dialog")).toContainText("Copying photo 1 of");
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "Cancel", exact: true }),
+  ).toBeVisible();
+  await unchanged();
 });

@@ -17,6 +17,7 @@ import {
   FileCheck2,
   FileImage,
   FolderOpen,
+  FolderOutput,
   Grid2X2,
   HardDrive,
   Images,
@@ -78,6 +79,7 @@ import {
   loadUrls,
   parsePortable,
   portableBlob,
+  readOriginal,
   readSnapshot,
   saveSnapshot,
 } from "./storage.ts";
@@ -101,6 +103,7 @@ import {
 } from "./photos.ts";
 import type { LinkedPhotos } from "./photos.ts";
 import { onCloseRequested, quitApp, reportUnsaved } from "./close.ts";
+import { convertProject } from "./convert.ts";
 import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
@@ -119,6 +122,7 @@ type Modal =
   | "about"
   | "replace"
   | "unsaved"
+  | "convert"
   | null;
 type OpenedAlbum = Awaited<ReturnType<typeof parsePortable>> & {
   photos?: LinkedPhotos;
@@ -493,6 +497,7 @@ export default function App() {
     [failedId, setFailedId] = useState(""),
     [fileSaving, setFileSaving] = useState(false),
     savingFile = useRef(false),
+    stopConverting = useRef(false),
     [switchTo, setSwitchTo] = useState<"new" | "open" | "quit">("open"),
     [recovered, setRecovered] = useState(true),
     [guarding, setGuarding] = useState(false),
@@ -1230,6 +1235,48 @@ export default function App() {
       setBusy("");
     }
   }
+  async function convert() {
+    if (savingFile.current) return;
+    savingFile.current = true;
+    stopConverting.current = false;
+    setBusy("Choose where to save…");
+    try {
+      const result = await convertProject(
+        latest.current,
+        latestPhotos.current,
+        async (version) =>
+          pendingBlobs.current.get(version) ?? readOriginal(version),
+        (done, total) =>
+          setBusy(
+            done < total
+              ? `Copying photo ${done + 1} of ${total}…`
+              : "Saving project…",
+          ),
+        () => stopConverting.current,
+      );
+      if (!result) return;
+      const { snapshot, photos, file, folder } = result;
+      latest.current = snapshot;
+      setSnapshot(snapshot);
+      updatePhotos(photos);
+      setSavedFile({
+        id: snapshot.project.id,
+        name: file.name,
+        revision: file.revision,
+      });
+      setFailedId("");
+      setModal(null);
+      // The links must be there before the recovery copy relies on them.
+      await rememberPhotos();
+      await persist(snapshot);
+      notify(`Saved to ${file.name}. Its photos are in “${folder}”.`);
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      savingFile.current = false;
+      setBusy("");
+    }
+  }
   async function backup() {
     setBusy("Preparing portable backup…");
     try {
@@ -1937,6 +1984,16 @@ export default function App() {
                       <SaveAll size={16} />
                       Save as…
                     </button>
+                    {!isLinked(project, photos) && (
+                      <button
+                        role="menuitem"
+                        onClick={() => setModal("convert")}
+                        disabled={!!busy}
+                      >
+                        <FolderOutput size={16} />
+                        Convert to linked photos…
+                      </button>
+                    )}
                   </>
                 )}
                 <button
@@ -3021,7 +3078,9 @@ export default function App() {
                       ? "Replace the current album?"
                       : modal === "unsaved"
                         ? `Save changes to “${project.name}”?`
-                        : "Made for the stories that matter."
+                        : modal === "convert"
+                          ? "Convert to linked photos"
+                          : "Made for the stories that matter."
           }
           subtitle={
             modal === "layouts"
@@ -3033,7 +3092,7 @@ export default function App() {
           onClose={
             modal === "replace"
               ? keepCurrentAlbum
-              : modal === "unsaved"
+              : modal === "unsaved" || modal === "convert"
                 ? cancelSwitch
                 : closeModal
           }
@@ -3367,6 +3426,41 @@ export default function App() {
               </div>
             </>
           )}
+          {modal === "convert" && (
+            <>
+              <p>
+                This project contains its photos. Foliq can save a new, small
+                project file and copy the photos to a folder beside it. Later
+                retouches can then be picked up from that folder.
+              </p>
+              <div className="notice">
+                <CircleAlert size={18} />
+                <p>
+                  {file ? `${file.name} stays as it is. ` : ""}
+                  Keep the new project file and its photo folder together. Undo
+                  steps that use other photos are cleared.
+                </p>
+              </div>
+              <div className="modal-actions">
+                <button
+                  className="button"
+                  onClick={() => {
+                    if (savingFile.current) stopConverting.current = true;
+                    else closeModal();
+                  }}
+                >
+                  {busy ? "Stop" : "Cancel"}
+                </button>
+                <button
+                  className="button primary"
+                  disabled={!!busy}
+                  onClick={() => void convert()}
+                >
+                  <FolderOutput size={16} /> {busy || "Choose where to save…"}
+                </button>
+              </div>
+            </>
+          )}
           {modal === "unsaved" && (
             <>
               <p>
@@ -3488,7 +3582,7 @@ export default function App() {
           </button>
         </div>
       )}
-      {busy && (
+      {busy && modal !== "convert" && (
         <div className="busy-indicator" role="status">
           <span className="spinner" />
           {busy}
