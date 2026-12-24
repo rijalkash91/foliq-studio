@@ -2160,3 +2160,41 @@ select:focus-visible {
   margin: 0;
   color: var(--muted);
 }
+.sort-picker {
+  position: relative;
+}
+.sort-menu {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  width: 210px;
+  transform: translateX(-50%);
+  background: var(--panel);
+  border: 1px solid var(--control-border);
+  border-radius: 9px;
+  box-shadow: 0 10px 40px #10281d24;
+  padding: 7px;
+  z-index: 80;
+}
+.sort-menu > button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 7px 9px;
+  border-radius: 5px;
+  color: var(--text);
+  font-size: 12px;
+}
+.sort-menu > button:hover,
+.sort-menu > button:focus-visible {
+  background: var(--tint);
+}
+.sort-menu b {
+  font-weight: 600;
+}
+.sort-menu small {
+  color: var(--muted);
+  font-size: 11px;
+}

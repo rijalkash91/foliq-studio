@@ -6,7 +6,7 @@ Updated: 24 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003 and DEV-004 are done. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -53,6 +53,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - After a crash the recovery copy can be newer than the file; the file then catches up shortly after launch.
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
+
+## DEV-005 Sort photos within a spread
+
+- **Sort** in the layout toolbar orders the photos of the open spread by capture time or file name, each in both directions. One undo step; it never runs on its own.
+- `sortSpread` in `src/sort.ts` is pure. The frames keep their places and the photos move, in reading order: left page, right page, row by row. A photo in a frame of the same shape keeps its exact crop; otherwise it keeps zoom and focus, and the message asks to check it.
+- Capture times are not stored in the project. `src/exif.ts` reads the EXIF original date from the original when sorting, so photos imported earlier work too, and keeps it in memory. JPEG only.
+- Photos without a capture time come last in library order, also when reversed. Time zones count only if every dated photo of the spread has one; otherwise the camera clocks are compared.
+- If an original cannot be read, nothing is changed and the message names it. The file's own date is never used instead.
+- Tested in Chrome, and the EXIF reader also with files written by macOS. The Sort menu and reading linked originals for it are not yet confirmed in the Mac app.
 
 ## DEV-004 Auto Design fills empty spreads first
 

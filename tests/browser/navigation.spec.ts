@@ -117,7 +117,12 @@ test("the header and toolbars fit the smallest desktop window", async ({
         .evaluate((element) => element.scrollWidth - element.clientWidth);
       expect(overflow, `${workspace} ${bar}`).toBeLessThanOrEqual(0);
     }
-    for (const name of ["Retouch", "Help and storage", "Auto design"])
+    for (const name of [
+      "Retouch",
+      "Help and storage",
+      "Sort photos",
+      "Auto design",
+    ])
       await expect(
         page.getByRole("button", { name, exact: true }),
       ).toBeInViewport({ ratio: 1 });

@@ -111,7 +111,12 @@ import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
 import { fullBleedLayout, layoutPresets } from "./layouts.ts";
-import { maxSpreads, planAutoDesign } from "./autodesign";
+import { maxSpreads, planAutoDesign } from "./autodesign.ts";
+import { readCaptured } from "./exif.ts";
+import type { Captured } from "./exif.ts";
+import { sortSpread } from "./sort.ts";
+import type { SortBy } from "./sort.ts";
+import SortMenu from "./SortMenu.tsx";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import type { Workspace } from "./WorkspacePicker.tsx";
 
@@ -593,6 +598,8 @@ export default function App() {
     portableInput = useRef<HTMLInputElement>(null),
     replaceInput = useRef<HTMLInputElement>(null),
     replaceId = useRef("");
+  /** Capture times by asset version, whose bytes never change. */
+  const captured = useRef(new Map<string, Captured | null>());
   const pendingBlobs = useRef(new Map<string, Blob>()),
     latest = useRef(snapshot),
     latestPhotos = useRef(photos),
@@ -1522,6 +1529,84 @@ export default function App() {
     changeSpread(relayout(next, project, active.layout));
     setSelectedAssets([]);
   }
+  /** Reads the capture times that are not known yet from the original photos. */
+  async function readCaptureTimes(assets: Asset[]) {
+    for (const { version, filename, source } of assets) {
+      if (captured.current.has(version)) continue;
+      let blob: Blob | undefined;
+      try {
+        blob =
+          pendingBlobs.current.get(version) ??
+          (version in latestPhotos.current
+            ? await readPhoto(version)
+            : await readOriginal(version));
+      } catch {
+        // Reported below, like a photo that is not there.
+      }
+      // The bundled demo photos have no capture time.
+      if (!blob && !source)
+        throw new Error(
+          `${filename} cannot be read, so its capture time is unknown. Nothing was changed. See Preflight, or sort by file name.`,
+        );
+      captured.current.set(
+        version,
+        blob ? readCaptured(await blob.slice(0, 1 << 20).arrayBuffer()) : null,
+      );
+    }
+  }
+  async function sortPhotos(by: SortBy, reverse: boolean) {
+    if (!active || active.locked || preview || busy) return;
+    if (active.frames.length < 2) return;
+    const before = active;
+    const assets = project.assets.filter((a) =>
+      before.frames.some((f) => f.assetId === a.id),
+    );
+    if (by === "captured") {
+      setBusy("Reading capture times…");
+      try {
+        await readCaptureTimes(assets);
+      } catch (error) {
+        notify(errorMessage(error));
+        return;
+      } finally {
+        setBusy("");
+      }
+    }
+    // Reading takes a moment, and the spread can have changed meanwhile.
+    const current = latest.current.project;
+    if (!current.spreads.includes(before)) {
+      notify("The spread changed while its photos were read. Sort it again.");
+      return;
+    }
+    const sorted = sortSpread(before, current, by, reverse, captured.current);
+    const undated =
+      by === "captured"
+        ? assets.filter((a) => !captured.current.get(a.version)).length
+        : 0;
+    const note =
+      undated === assets.length
+        ? " No capture times were found, so import order was used."
+        : undated
+          ? ` ${undated} without a capture time ${undated > 1 ? "are" : "is"} last, in import order.`
+          : "";
+    if (!sorted.changed) {
+      notify(`The photos are already in this order.${note}`);
+      return;
+    }
+    change({
+      ...current,
+      spreads: current.spreads.map((s) =>
+        s.id === before.id ? sorted.spread : s,
+      ),
+    });
+    notify(
+      `Photos sorted by ${by === "captured" ? "capture time" : "file name"}.${note}${
+        sorted.reshaped
+          ? ` Check the crop of ${sorted.reshaped} photo${sorted.reshaped > 1 ? "s" : ""} in a frame of another shape.`
+          : ""
+      }`,
+    );
+  }
   function addSpread() {
     const assets = selectedAssets
       .map((id) => project.assets.find((a) => a.id === id))
@@ -1881,6 +1966,16 @@ export default function App() {
           <span>Clear</span>
         </button>
         <span className="dock-divider" />
+        <SortMenu
+          disabled={
+            !active ||
+            active.frames.length < 2 ||
+            active.locked ||
+            preview ||
+            !!busy
+          }
+          onSort={(by, reverse) => void sortPhotos(by, reverse)}
+        />
         <button
           className="toolbar-text"
           title="Continue the last spread and fill empty ones with the selected or unused photos, then add new spreads. Locked spreads are kept."
