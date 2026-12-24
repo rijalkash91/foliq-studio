@@ -25,6 +25,8 @@ The beta brief V2.3 (24 December 2026) puts the release first: BETA-000 to BETA-
 | W2 in the Mac app                       | Checked with the pointer on 24 December                 |
 | W3, W4 and W5 in the Mac app            | **Not run:** the screen was locked. Owner test pending. |
 
+Opened twice behind the locked screen, the Mac app showed an empty window, although it had started and opened its album storage. The same build drew its start screen earlier that evening. The lock is the likely cause but this is not confirmed: look at the first start with the screen unlocked.
+
 No failing test was found. What still stands between this and a beta:
 
 1. **Check before export (BETA-001).** Errors anywhere in the album also stop the export of one spread, low resolution needs no confirmation, and a photo that changes while the export runs is not noticed.
