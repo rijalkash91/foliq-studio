@@ -35,37 +35,43 @@ test("project save sends exact bytes with an ASCII-safe identity, revision and m
       decodeURIComponent(headers["x-file-name"]),
       "Aisyah & Amir é.foliq",
     );
-    modes.push(headers["x-save-mode"]);
+    modes.push(`${headers["x-save-mode"]} ${headers["x-project-format"]}`);
     return { status: "saved", name: "Album.foliq", revision: 7 };
   });
   const data = new Blob([new Uint8Array([0, 255, 7])]);
-  assert.deepEqual(await saveProject(project, data), {
+  assert.deepEqual(await saveProject(project, data, "save", "linked"), {
     status: "saved",
     name: "Album.foliq",
     revision: 7,
   });
-  await saveProject(project, data, "saveAs");
-  assert.deepEqual(modes, ["save", "saveAs"]);
+  await saveProject(project, data, "saveAs", "portable");
+  assert.deepEqual(modes, ["save linked", "saveAs portable"]);
 });
 test("cancelling a project save is not reported as saved", async () => {
   desktop(async () => ({ status: "cancelled" }));
-  assert.deepEqual(await saveProject(project, new Blob(["x"])), {
-    status: "cancelled",
-  });
+  assert.deepEqual(
+    await saveProject(project, new Blob(["x"]), "save", "portable"),
+    {
+      status: "cancelled",
+    },
+  );
 });
 test("a failed project save keeps its code and message", async () => {
   desktop(() => Promise.reject({ code: "changed", message: "Use Save As." }));
   await assert.rejects(
-    saveProject(project, new Blob(["x"])),
+    saveProject(project, new Blob(["x"]), "save", "portable"),
     (error) =>
       error instanceof ProjectSaveError &&
       error.code === "changed" &&
       error.message === "Use Save As.",
   );
   desktop(() => Promise.reject("not allowed"));
-  await assert.rejects(saveProject(project, new Blob(["x"])), {
-    message: "not allowed",
-  });
+  await assert.rejects(
+    saveProject(project, new Blob(["x"]), "save", "portable"),
+    {
+      message: "not allowed",
+    },
+  );
 });
 test("opening returns the exact bytes, and nothing when cancelled", async () => {
   desktop(async (command) => {

@@ -106,7 +106,7 @@ test("imports managed originals and carries them through portable backup and res
     .first()
     .setInputFiles("public/demo/together.jpg");
   await expect(
-    page.getByRole("status").filter({ hasText: "1 photos imported" }),
+    page.getByRole("status").filter({ hasText: "1 photo imported" }),
   ).toBeVisible();
   await saved(page);
   expect((await snapshot(page)).project.assets).toHaveLength(9);

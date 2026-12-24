@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { LinkedPhotos } from "./photos.ts";
 
 /** `save` reuses the project's own file; `saveAs` always asks for a new one. */
 export type SaveMode = "save" | "saveAs";
@@ -10,9 +11,10 @@ export type ProjectSaveResult =
  * - `missing`: the file was moved or deleted, or its drive is disconnected
  * - `failed`: the disk write failed; the previous file is intact
  * - `invalid`: the request was malformed
+ * - `format`: the chosen file is a project in the other format; it is intact
  */
 export type ProjectSaveErrorCode =
-  "stale" | "changed" | "missing" | "failed" | "invalid";
+  "stale" | "changed" | "missing" | "failed" | "invalid" | "format";
 export class ProjectSaveError extends Error {
   code: ProjectSaveErrorCode;
   constructor(code: ProjectSaveErrorCode, message: string) {
@@ -24,12 +26,14 @@ export class ProjectSaveError extends Error {
 
 /**
  * Desktop only. Resolves once `data` is on disk, or when the user cancels.
- * `data` must be the serialized form of exactly `project.revision`.
+ * `data` must be the serialized form of exactly `project.revision`: a complete
+ * portable file, or for `linked` only the project, to which Rust adds the links.
  */
 export async function saveProject(
   project: { id: string; name: string; revision: number },
   data: Blob,
-  mode: SaveMode = "save",
+  mode: SaveMode,
+  format: "linked" | "portable",
 ): Promise<ProjectSaveResult> {
   const bytes = new Uint8Array(await data.arrayBuffer());
   try {
@@ -40,6 +44,7 @@ export async function saveProject(
         "x-project-revision": String(project.revision),
         "x-file-name": encodeURIComponent(`${project.name}.foliq`),
         "x-save-mode": mode,
+        "x-project-format": format,
       },
     });
   } catch (error) {
@@ -54,21 +59,28 @@ function nativeError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
 
+/** A linked project as Rust read it. `project` still needs validation. */
+export type OpenedProject = { project: unknown; photos: LinkedPhotos };
+
 /**
  * Asks for a project file and returns its contents, or null when cancelled.
- * Nothing changes until the contents are validated and `adoptProject` is called.
+ * A portable project is returned as a file for `parsePortable`. Nothing changes until the contents are validated and `adoptProject` is called.
  */
-export async function openProjectFile(): Promise<File | null> {
+export async function openProjectFile(): Promise<File | OpenedProject | null> {
   try {
     const data = await invoke<ArrayBuffer | number[]>("open_project");
     const bytes = new Uint8Array(data);
-    return bytes.length ? new File([bytes], "project.foliq") : null;
+    if (!bytes.length) return null;
+    const linked = '{"format":"foliq-studio-opened"';
+    if (new TextDecoder().decode(bytes.subarray(0, linked.length)) === linked)
+      return JSON.parse(new TextDecoder().decode(bytes)) as OpenedProject;
+    return new File([bytes], "project.foliq");
   } catch (error) {
     throw nativeError(error);
   }
 }
 
-/** Makes the file that was just opened this project's own file. */
+/** Makes the file that was just opened this project's own file, with its photos. */
 export async function adoptProject(
   id: string,
   revision: number,

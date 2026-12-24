@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useMemo } from "react";
 import type { DragEvent, PointerEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
@@ -50,6 +50,7 @@ import type {
   Crop,
   Finding,
   Frame,
+  PhotoStatus,
   Project,
   Snapshot,
   Spread,
@@ -67,9 +68,11 @@ import {
   revise,
   uid,
   undo,
+  validateProject,
   zoomCrop,
 } from "./model.ts";
 import {
+  allAssets,
   demoProject,
   importImage,
   loadUrls,
@@ -86,6 +89,17 @@ import {
   saveProject,
 } from "./project.ts";
 import type { SaveMode } from "./project.ts";
+import {
+  checkPhotos,
+  choosePhotos,
+  isLinked,
+  linkPhoto,
+  photoUrl,
+  readPhoto,
+  refreshPhoto,
+  rememberPhotos,
+} from "./photos.ts";
+import type { LinkedPhotos } from "./photos.ts";
 import { onCloseRequested, quitApp, reportUnsaved } from "./close.ts";
 import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
@@ -106,7 +120,10 @@ type Modal =
   | "replace"
   | "unsaved"
   | null;
-type PortableAlbum = Awaited<ReturnType<typeof parsePortable>>;
+type OpenedAlbum = Awaited<ReturnType<typeof parsePortable>> & {
+  photos?: LinkedPhotos;
+};
+type Imported = { asset: Asset; url: string; blob?: Blob };
 const emptySnapshot: Snapshot = {
   project: blankProject(),
   past: [],
@@ -131,14 +148,43 @@ const buttonIcon = (
 function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
 }
+const problemLabel = (status: PhotoStatus | undefined) =>
+  status === "changed"
+    ? "Changed on disk"
+    : status === "unreadable"
+      ? "Cannot be read"
+      : "Original missing";
+/** An image, or what is wrong with its original. */
+function Photo({
+  url,
+  alt,
+  status,
+  className,
+}: {
+  url: string | undefined;
+  alt: string;
+  status: PhotoStatus | undefined;
+  className?: string;
+}) {
+  return url ? (
+    <img className={className} src={url} alt={alt} loading="lazy" />
+  ) : (
+    <div className={`missing-image ${className ?? ""}`}>
+      <CircleAlert size={14} />
+      <span>{problemLabel(status)}</span>
+    </div>
+  );
+}
 function CropImage({
   asset,
   frame,
   url,
+  status,
 }: {
   asset: Asset;
   frame: Frame;
   url: string | undefined;
+  status: PhotoStatus | undefined;
 }) {
   const c = frame.crop;
   return url ? (
@@ -158,7 +204,7 @@ function CropImage({
   ) : (
     <div className="missing-image">
       <CircleAlert size={18} />
-      <span>Original missing</span>
+      <span>{problemLabel(status)}</span>
     </div>
   );
 }
@@ -166,6 +212,7 @@ function AlbumCanvas({
   project,
   spread,
   urls,
+  photos,
   selected,
   interactive = false,
   guides = false,
@@ -177,6 +224,7 @@ function AlbumCanvas({
   project: Project;
   spread: Spread;
   urls: Record<string, string>;
+  photos: LinkedPhotos;
   selected?: string;
   interactive?: boolean;
   guides?: boolean;
@@ -315,7 +363,12 @@ function AlbumCanvas({
             onDrop={(e) => drop(e, f.id)}
           >
             {a ? (
-              <CropImage asset={a} frame={current} url={urls[a.version]} />
+              <CropImage
+                asset={a}
+                frame={current}
+                url={urls[a.version]}
+                status={photos[a.version]}
+              />
             ) : (
               <div className="missing-image">Missing asset</div>
             )}
@@ -416,7 +469,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot),
     [ready, setReady] = useState(false),
     [fatal, setFatal] = useState("");
-  const [urls, setUrls] = useState<Record<string, string>>({}),
+  const [storedUrls, setUrls] = useState<Record<string, string>>({}),
+    [photos, setPhotos] = useState<LinkedPhotos>({}),
     [activeId, setActiveId] = useState(""),
     [selectedFrame, setSelectedFrame] = useState(""),
     [selectedAssets, setSelectedAssets] = useState<string[]>([]);
@@ -445,7 +499,7 @@ export default function App() {
     closing = useRef(false),
     closeRequest = useRef(() => {}),
     [opening, setOpening] = useState(false);
-  const [incoming, setIncoming] = useState<PortableAlbum | null>(null);
+  const [incoming, setIncoming] = useState<OpenedAlbum | null>(null);
   const [saveState, setSaveState] = useState("Opening local album…"),
     [toast, setToast] = useState(""),
     [busy, setBusy] = useState(""),
@@ -497,6 +551,8 @@ export default function App() {
     replaceId = useRef("");
   const pendingBlobs = useRef(new Map<string, Blob>()),
     latest = useRef(snapshot),
+    latestPhotos = useRef(photos),
+    checking = useRef(false),
     boot = useRef(false),
     savePromise = useRef<Promise<void>>(Promise.resolve()),
     dragSpread = useRef("");
@@ -528,7 +584,15 @@ export default function App() {
       project.spreads.find((s) => s.id === activeId) || project.spreads[0];
   const frame = active?.frames.find((f) => f.id === selectedFrame),
     asset = project.assets.find((a) => a.id === frame?.assetId);
-  const findings = preflight(project, new Set(Object.keys(urls))),
+  // A linked photo is shown only while it is the exact photo that was linked.
+  const urls = useMemo(() => {
+    const urls = { ...storedUrls };
+    for (const [version, status] of Object.entries(photos))
+      if (status === "ready") urls[version] = photoUrl(version);
+      else delete urls[version];
+    return urls;
+  }, [storedUrls, photos]);
+  const findings = preflight(project, new Set(Object.keys(urls)), photos),
     errors = findings.filter((f) => f.level === "error"),
     warnings = findings.filter((f) => f.level === "warning");
   const findingGroups = Array.from(
@@ -539,11 +603,13 @@ export default function App() {
           ? "review"
           : f.id.startsWith("missing-")
             ? "missing"
-            : f.id.startsWith("fold-")
-              ? "fold"
-              : f.id.startsWith("empty-")
-                ? "empty"
-                : f.id;
+            : f.id.startsWith("changed-")
+              ? "changed"
+              : f.id.startsWith("fold-")
+                ? "fold"
+                : f.id.startsWith("empty-")
+                  ? "empty"
+                  : f.id;
       const group = groups.get(reason) || [];
       group.push(f);
       groups.set(reason, group);
@@ -581,6 +647,30 @@ export default function App() {
                   "Not saved yet",
                   "This project has no file yet. Press ⌘S to choose one.",
                 ];
+  function updatePhotos(next: LinkedPhotos) {
+    latestPhotos.current = next;
+    setPhotos(next);
+  }
+  /** Looks at the linked files again, because other apps can change them. */
+  async function recheckPhotos(): Promise<LinkedPhotos> {
+    const known = Object.keys(latestPhotos.current);
+    if (!known.length) return latestPhotos.current;
+    const found = await checkPhotos(known);
+    const next = { ...latestPhotos.current };
+    let differs = false;
+    for (const version of known)
+      if (version in next && next[version] !== (found[version] ?? "missing")) {
+        next[version] = found[version] ?? "missing";
+        differs = true;
+      }
+    if (differs) updatePhotos(next);
+    return latestPhotos.current;
+  }
+  const problems = (project: Project, photos: LinkedPhotos) =>
+    project.assets.filter((a) => (photos[a.version] ?? "ready") !== "ready")
+      .length;
+  const needAttention = (count: number) =>
+    `${count} ${count === 1 ? "photo is" : "photos are"} missing or changed on disk. See Preflight.`;
   function change(next: Project) {
     const result = revise(latest.current, next);
     latest.current = result;
@@ -631,7 +721,15 @@ export default function App() {
         const stored = await readSnapshot(),
           p = stored ? null : await demoProject();
         const next = stored || { project: p!, past: [], future: [] };
-        const loaded = await loadUrls(next);
+        const links = desktop
+          ? await checkPhotos(
+              allAssets(next)
+                .filter((a) => !a.source)
+                .map((a) => a.version),
+              true,
+            ).catch(() => ({}))
+          : {};
+        const loaded = await loadUrls(next, links);
         if (desktop) {
           const { id, revision } = next.project;
           const file = await projectFile(id).catch(() => null);
@@ -643,6 +741,9 @@ export default function App() {
         latest.current = next;
         setSnapshot(next);
         setUrls(loaded);
+        updatePhotos(links);
+        const count = problems(next.project, links);
+        if (count) notify(needAttention(count));
         setActiveId(
           next.project.spreads[1]?.id || next.project.spreads[0]?.id || "",
         );
@@ -724,6 +825,25 @@ export default function App() {
     };
   }, []);
   useEffect(() => {
+    if (!desktop || !ready) return;
+    // Photos are usually retouched or moved while another app is in front.
+    const onFocus = () => {
+      if (checking.current) return;
+      checking.current = true;
+      const { project } = latest.current;
+      const before = problems(project, latestPhotos.current);
+      recheckPhotos()
+        .then((photos) => {
+          const count = problems(latest.current.project, photos);
+          if (count > before) notify(needAttention(count));
+        })
+        .catch(() => {})
+        .finally(() => (checking.current = false));
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [ready]);
+  useEffect(() => {
     if (desktop) void reportUnsaved(holdClose).catch(() => {});
   }, [holdClose]);
   useEffect(() => {
@@ -796,25 +916,79 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  /**
+   * New desktop projects link to the chosen files. Projects that already contain
+   * their originals, and the web demo, store a copy instead.
+   */
+  function choosePhotoFiles(replaced?: Asset) {
+    if (desktop && isLinked(latest.current.project, latestPhotos.current)) {
+      void importLinked(replaced);
+      return;
+    }
+    replaceId.current = replaced?.id ?? "";
+    (replaced ? replaceInput : filesInput).current?.click();
+  }
+  async function importLinked(replaced?: Asset) {
+    replaceId.current = replaced?.id ?? "";
+    setBusy("Choosing photos…");
+    setOpening(true);
+    try {
+      const photos = await recheckPhotos();
+      // A retouched file is already in its place, so there is nothing to choose.
+      const jobs =
+        replaced && photos[replaced.version] === "changed"
+          ? [() => refreshPhoto(replaced.version)]
+          : (await choosePhotos(!replaced)).map((_, i) => () => linkPhoto(i));
+      if (jobs.length) await importPhotos(jobs, !!replaced);
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+      setOpening(false);
+    }
+  }
   async function importFiles(files: FileList | null, replace = false) {
     if (!files?.length) return;
+    const chosen = replace ? [files[0]] : Array.from(files);
+    await importPhotos(
+      chosen.map((file) => () => importImage(file)),
+      replace,
+    );
+    if (filesInput.current) filesInput.current.value = "";
+    if (replaceInput.current) replaceInput.current.value = "";
+  }
+  async function importPhotos(
+    jobs: (() => Promise<Imported>)[],
+    replace: boolean,
+  ) {
     setBusy(replace ? "Refreshing original…" : "Importing photos…");
-    const imported: Awaited<ReturnType<typeof importImage>>[] = [],
+    const imported: Imported[] = [],
       failed: string[] = [];
-    for (let i = 0; i < (replace ? 1 : files.length); i++) {
+    for (const [i, job] of jobs.entries()) {
       try {
-        imported.push(await importImage(files[i]));
-        setBusy(`Importing ${i + 1} of ${files.length}…`);
+        imported.push(await job());
+        setBusy(`Importing ${i + 1} of ${jobs.length}…`);
       } catch (error) {
         failed.push(errorMessage(error));
       }
     }
+    const linked = imported.filter((item) => !item.blob);
+    if (linked.length) {
+      await rememberPhotos();
+      updatePhotos({
+        ...latestPhotos.current,
+        ...Object.fromEntries(
+          linked.map((item) => [item.asset.version, "ready" as const]),
+        ),
+      });
+    }
     if (imported.length) {
       const urlChanges: Record<string, string> = {};
-      for (const item of imported) {
-        pendingBlobs.current.set(item.asset.version, item.blob);
-        urlChanges[item.asset.version] = item.url;
-      }
+      for (const item of imported)
+        if (item.blob) {
+          pendingBlobs.current.set(item.asset.version, item.blob);
+          urlChanges[item.asset.version] = item.url;
+        }
       setUrls((prev) => ({ ...prev, ...urlChanges }));
       const current = latest.current.project;
       if (replace) {
@@ -826,7 +1000,15 @@ export default function App() {
               original.width / original.height -
                 item.asset.width / item.asset.height,
             ) > 0.001;
-          const updated = { ...item.asset, id: original.id, review: changed };
+          const updated = {
+            ...item.asset,
+            id: original.id,
+            review: changed,
+            // Refreshed in place, so the folder it was imported from still applies.
+            ...(item.asset.filename === original.filename && !item.blob
+              ? { path: original.path }
+              : {}),
+          };
           let next = {
             ...current,
             assets: current.assets.map((a) =>
@@ -859,14 +1041,12 @@ export default function App() {
         });
         setSelectedAssets(imported.map((i) => i.asset.id));
         notify(
-          `${imported.length} photos imported${failed.length ? `; ${failed.length} failed` : ""}.`,
+          `${imported.length} ${imported.length === 1 ? "photo" : "photos"} imported${failed.length ? `; ${failed.length} failed` : ""}.`,
         );
       }
     }
     if (failed.length) notify(failed.slice(0, 2).join(" "));
     setBusy("");
-    if (filesInput.current) filesInput.current.value = "";
-    if (replaceInput.current) replaceInput.current.value = "";
   }
   async function openPortable(file: File | undefined) {
     if (!file) return;
@@ -933,7 +1113,20 @@ export default function App() {
     setOpening(true);
     try {
       const chosen = await openProjectFile();
-      if (chosen) await replaceAlbum(await parsePortable(chosen));
+      if (chosen instanceof File)
+        await replaceAlbum(await parsePortable(chosen));
+      else if (chosen) {
+        const project = validateProject(chosen.project);
+        await replaceAlbum({
+          project,
+          photos: chosen.photos,
+          blobs: new Map(),
+          urls: await loadUrls(
+            { project, past: [], future: [] },
+            chosen.photos,
+          ),
+        });
+      }
     } catch (error) {
       notify(errorMessage(error));
     } finally {
@@ -946,7 +1139,7 @@ export default function App() {
     setIncoming(null);
     closeModal();
   }
-  async function replaceAlbum(parsed: PortableAlbum) {
+  async function replaceAlbum(parsed: OpenedAlbum) {
     setIncoming(null);
     closeModal();
     setBusy(desktop ? "Opening project…" : "Opening portable album…");
@@ -968,10 +1161,15 @@ export default function App() {
         void persist(latest.current).catch(() => {});
         throw error;
       }
+      // From here on nothing can fail, so the new photos can take over.
+      const adopted = desktop
+        ? await adoptProject(id, revision).catch(() => null)
+        : null;
       pendingBlobs.current.clear();
       latest.current = next;
       setSnapshot(next);
-      setUrls((prev) => ({ ...prev, ...parsed.urls }));
+      setUrls(parsed.urls);
+      updatePhotos(parsed.photos ?? {});
       navigate(parsed.project.spreads[0]?.id || "");
       setView("editor");
       if (!desktop) {
@@ -979,11 +1177,11 @@ export default function App() {
         return;
       }
       setFailedId("");
-      const adopted = await adoptProject(id, revision).catch(() => null);
+      const count = problems(next.project, parsed.photos ?? {});
       setSavedFile(adopted && { id, ...adopted });
       notify(
         adopted
-          ? `Opened ${adopted.name}.`
+          ? `Opened ${adopted.name}.${count ? ` ${needAttention(count)}` : ""}`
           : "Project opened. Foliq will ask where to save it.",
       );
     } catch (error) {
@@ -1004,8 +1202,15 @@ export default function App() {
       clearTimeout(saveTimer.current);
       await persist(latest.current).catch(() => {});
       const current = latest.current.project;
-      const data = await portableBlob(current, new Map(pendingBlobs.current));
-      const result = await saveProject(current, data, mode);
+      const linked = isLinked(current, latestPhotos.current);
+      const result = await saveProject(
+        current,
+        linked
+          ? new Blob([JSON.stringify(current)])
+          : await portableBlob(current, new Map(pendingBlobs.current)),
+        mode,
+        linked ? "linked" : "portable",
+      );
       if (result.status === "cancelled") return false;
       setSavedFile({
         id: current.id,
@@ -1033,6 +1238,8 @@ export default function App() {
         await portableBlob(
           latest.current.project,
           new Map(pendingBlobs.current),
+          (version) =>
+            version in latestPhotos.current ? readPhoto(version) : undefined,
         ),
         `${project.name.replace(/[^a-z0-9 -]/gi, "") || "album"}.foliq`,
       );
@@ -1119,7 +1326,7 @@ export default function App() {
   }
   function autoDesign() {
     if (!project.assets.length) {
-      filesInput.current?.click();
+      choosePhotoFiles();
       return;
     }
     const available = project.assets.filter((a) =>
@@ -1214,6 +1421,14 @@ export default function App() {
     try {
       await queueSave(latest.current, new Map(pendingBlobs.current));
       const p = latest.current.project;
+      const inAlbum = new Set(
+        p.spreads.flatMap((s) => s.frames.map((f) => f.assetId)),
+      );
+      const count = problems(
+        { ...p, assets: p.assets.filter((a) => inAlbum.has(a.id)) },
+        await recheckPhotos(),
+      );
+      if (count) throw new Error(needAttention(count));
       const blob =
         exportScope === "current" && active
           ? await renderSpread(p, active, urls, proofPpi, includeBleed)
@@ -1462,7 +1677,7 @@ export default function App() {
         </span>
         <button
           className="tray-import"
-          onClick={() => filesInput.current?.click()}
+          onClick={() => choosePhotoFiles()}
           disabled={!!busy}
         >
           <Plus size={15} /> Import
@@ -1536,7 +1751,11 @@ export default function App() {
             onDoubleClick={() => addPhotos([a.id])}
           >
             <div className="asset-image">
-              <img src={urls[a.version]} alt={a.filename} loading="lazy" />
+              <Photo
+                url={urls[a.version]}
+                alt={a.filename}
+                status={photos[a.version]}
+              />
               {used.has(a.id) && (
                 <span className="used-badge">
                   <Check size={10} />
@@ -1563,10 +1782,7 @@ export default function App() {
                 ? "No matching photos"
                 : "Make room for memories."}
             </p>
-            <button
-              className="text-button"
-              onClick={() => filesInput.current?.click()}
-            >
+            <button className="text-button" onClick={() => choosePhotoFiles()}>
               Import photos
             </button>
           </div>
@@ -1574,7 +1790,7 @@ export default function App() {
       </div>
       <button
         className="library-import button"
-        onClick={() => filesInput.current?.click()}
+        onClick={() => choosePhotoFiles()}
         disabled={!!busy}
       >
         <Plus size={17} /> Import photos
@@ -1594,7 +1810,10 @@ export default function App() {
         ) : (
           <>
             <span>
-              <HardDrive size={12} /> Stored locally
+              <HardDrive size={12} />{" "}
+              {desktop && isLinked(project, photos)
+                ? "Linked to your folders"
+                : "Stored locally"}
             </span>
             <span>Drag to place</span>
           </>
@@ -1923,6 +2142,7 @@ export default function App() {
                         project={project}
                         spread={active}
                         urls={urls}
+                        photos={photos}
                         selected={selectedFrame}
                         interactive={!preview && !active.locked}
                         guides={guides && !preview}
@@ -2023,7 +2243,11 @@ export default function App() {
                 {frame && asset ? (
                   <>
                     <div className="inspector-image">
-                      <img src={urls[asset.version]} alt={asset.filename} />
+                      <Photo
+                        url={urls[asset.version]}
+                        alt={asset.filename}
+                        status={photos[asset.version]}
+                      />
                     </div>
                     <div className="inspector-filename">
                       {asset.filename}
@@ -2091,8 +2315,7 @@ export default function App() {
                       <button
                         className="button full"
                         onClick={() => {
-                          replaceId.current = asset.id;
-                          replaceInput.current?.click();
+                          choosePhotoFiles(asset);
                         }}
                       >
                         <Upload size={14} /> Refresh retouched photo
@@ -2161,6 +2384,7 @@ export default function App() {
                                   project={project}
                                   spread={item.spread}
                                   urls={urls}
+                                  photos={photos}
                                 />
                               </button>
                             ))}
@@ -2328,7 +2552,12 @@ export default function App() {
                       title={`${s.title}${s.locked ? " · Locked" : ""}`}
                     >
                       <div>
-                        <AlbumCanvas project={project} spread={s} urls={urls} />
+                        <AlbumCanvas
+                          project={project}
+                          spread={s}
+                          urls={urls}
+                          photos={photos}
+                        />
                         {s.locked && (
                           <LockKeyhole className="thumb-lock" size={11} />
                         )}
@@ -2411,7 +2640,12 @@ export default function App() {
                       setView("editor");
                     }}
                   >
-                    <AlbumCanvas project={project} spread={s} urls={urls} />
+                    <AlbumCanvas
+                      project={project}
+                      spread={s}
+                      urls={urls}
+                      photos={photos}
+                    />
                   </button>
                   <div className="story-card-info">
                     <span className="story-number">
@@ -2496,7 +2730,13 @@ export default function App() {
               <button
                 className="button"
                 onClick={() =>
-                  notify("Preflight is up to date for the current revision.")
+                  void recheckPhotos().then(
+                    () =>
+                      notify(
+                        "Preflight is up to date for the current revision.",
+                      ),
+                    (error) => notify(errorMessage(error)),
+                  )
                 }
               >
                 <RotateCcw size={15} /> Run preflight
@@ -2541,11 +2781,13 @@ export default function App() {
                             ? "Retouch crop review"
                             : reason === "missing"
                               ? "Missing originals"
-                              : reason === "fold"
-                                ? "Fold protection"
-                                : reason === "empty"
-                                  ? "Empty spreads"
-                                  : items[0].title}
+                              : reason === "changed"
+                                ? "Photos changed on disk"
+                                : reason === "fold"
+                                  ? "Fold protection"
+                                  : reason === "empty"
+                                    ? "Empty spreads"
+                                    : items[0].title}
                       </strong>
                       <small>
                         {items.length > 1
@@ -2575,10 +2817,11 @@ export default function App() {
                           disabled={!f.spreadId}
                         >
                           {a && (
-                            <img
+                            <Photo
                               className="finding-thumbnail"
-                              src={urls[a.version]}
+                              url={urls[a.version]}
                               alt={a.filename}
+                              status={photos[a.version]}
                             />
                           )}
                           <span>
@@ -2660,7 +2903,11 @@ export default function App() {
                   return (
                     <div className="table-row" key={a.id}>
                       <div className="retouch-photo">
-                        <img src={urls[a.version]} alt="" />
+                        <Photo
+                          url={urls[a.version]}
+                          alt=""
+                          status={photos[a.version]}
+                        />
                         <span>
                           <b>{a.filename}</b>
                           <small>{a.path}</small>
@@ -2683,16 +2930,17 @@ export default function App() {
                       <span className="source-dimensions">
                         {a.width} × {a.height}
                         <small>
-                          {a.review
-                            ? "Crop review required"
-                            : "Original available"}
+                          {!urls[a.version]
+                            ? problemLabel(photos[a.version])
+                            : a.review
+                              ? "Crop review required"
+                              : "Original available"}
                         </small>
                       </span>
                       <button
                         className="button"
                         onClick={() => {
-                          replaceId.current = a.id;
-                          replaceInput.current?.click();
+                          choosePhotoFiles(a);
                         }}
                       >
                         <Upload size={13} /> Refresh
@@ -2965,6 +3213,7 @@ export default function App() {
                       project={project}
                       spread={item.spread}
                       urls={urls}
+                      photos={photos}
                     />
                     <span>
                       {item.name}

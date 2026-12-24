@@ -1,7 +1,7 @@
 //! The project file that links to photographs instead of containing them.
 //! The format is described in `docs/PROJECT_FORMAT.md`.
 
-use crate::photos::{Link, PhotoError, Photos};
+use crate::photos::{Link, Photos, Status};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::{
@@ -33,21 +33,11 @@ pub enum FormatError {
     Unlinked(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    Ready,
-    Missing,
-    Changed,
-    /// Present, but macOS or the drive does not allow reading it.
-    Unreadable,
-}
-
 pub struct Opened {
     /// The design exactly as written. Validated by `validateProject`.
     pub project: Box<RawValue>,
     pub photos: BTreeMap<String, Status>,
-    /// Hand these to `Photos::restore`. They contain paths, so they stay in Rust.
+    /// Hand these to `Photos::replace`. They contain paths, so they stay in Rust.
     pub links: Vec<(String, Link)>,
 }
 
@@ -153,13 +143,7 @@ pub fn decode(data: &[u8], source: &Path) -> Result<Opened, FormatError> {
             .filter(|entry| entry.fingerprint == asset.fingerprint)
             .ok_or(FormatError::Invalid)?;
         let mut link = entry.link(folder)?;
-        let status = match link.check() {
-            Ok(()) => Status::Ready,
-            Err(PhotoError::Missing) => Status::Missing,
-            Err(PhotoError::Changed | PhotoError::Unsupported) => Status::Changed,
-            Err(PhotoError::Unreadable(_)) => Status::Unreadable,
-        };
-        photos.insert(asset.version.clone(), status);
+        photos.insert(asset.version.clone(), link.check().into());
         links.push((asset.version, link));
     }
     Ok(Opened {
@@ -280,7 +264,7 @@ mod tests {
     /// Saves an opened project to `target`, as the editor will do.
     fn save(opened: Opened, target: &Path) -> String {
         let photos = Photos::default();
-        photos.restore(opened.links);
+        photos.replace(opened.links);
         let data = encode(opened.project.get(), &photos, target).unwrap();
         fs::write(target, &data).unwrap();
         String::from_utf8(data).unwrap()
@@ -432,7 +416,7 @@ mod tests {
         let unlinked = |name: &str| Err(FormatError::Unlinked(name.into()));
         assert_eq!(encode(&design, &photos, &file), unlinked("DSC_0001.jpg"));
         // Linked under the right ID, but to a different photograph.
-        photos.restore(open(&file).links);
+        photos.replace(open(&file).links);
         photos
             .link("photo-3-v1", &folder.join("Album/photos/Camera A/DSC_0001.jpg"))
             .unwrap();

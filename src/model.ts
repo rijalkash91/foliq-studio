@@ -41,6 +41,8 @@ export type Project = {
   spreads: Spread[];
 };
 export type Snapshot = { project: Project; past: Project[]; future: Project[] };
+/** How a linked photograph was last found on disk. */
+export type PhotoStatus = "ready" | "missing" | "changed" | "unreadable";
 export type Finding = {
   id: string;
   level: "error" | "warning" | "info";
@@ -237,6 +239,7 @@ export function effectivePpi(
 export function preflight(
   project: Project,
   availableVersions?: Set<string>,
+  photos: Record<string, PhotoStatus> = {},
 ): Finding[] {
   const findings: Finding[] = [];
   if (!project.spreads.length)
@@ -259,13 +262,32 @@ export function preflight(
       const a = project.assets.find((a) => a.id === f.assetId),
         location = { spreadId: s.id, frameId: f.id };
       if (!a || (availableVersions && !availableVersions.has(a.version))) {
-        findings.push({
-          id: `missing-${f.id}`,
-          level: "error",
-          title: "Original is missing",
-          detail: `Spread ${i + 1} contains a missing asset.`,
-          ...location,
-        });
+        const status = a && photos[a.version];
+        findings.push(
+          status === "changed"
+            ? {
+                id: `changed-${f.id}`,
+                level: "error",
+                title: "Photo changed on disk",
+                detail: `${a!.filename} was changed outside Foliq. Refresh it to use the new version.`,
+                ...location,
+              }
+            : {
+                id: `missing-${f.id}`,
+                level: "error",
+                title:
+                  status === "unreadable"
+                    ? "Photo cannot be read"
+                    : "Original is missing",
+                detail:
+                  status === "unreadable"
+                    ? `Allow Foliq to read ${a!.filename} in System Settings, or check its drive.`
+                    : status
+                      ? `${a!.filename} was moved or its drive is disconnected. Put it back, or refresh to choose it again.`
+                      : `Spread ${i + 1} contains a missing asset.`,
+                ...location,
+              },
+        );
         return;
       }
       if (

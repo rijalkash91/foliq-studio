@@ -1,7 +1,14 @@
-use crate::save::{choose_target, describe, write_atomic};
+use crate::{
+    linked::{self, FormatError, Kind},
+    photos::{Link, Photos, Status},
+    save::{choose_target, describe, write_atomic},
+};
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use std::{
+    borrow::Cow,
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -19,7 +26,7 @@ use tauri_plugin_dialog::DialogExt;
 pub struct ProjectSession {
     current: Mutex<Option<Destination>>,
     /// A file the user opened, until the webview has validated its contents.
-    opened: Mutex<Option<(PathBuf, Stamp)>>,
+    opened: Mutex<Option<OpenedFile>>,
     /// Remembers the destination between launches.
     store: Option<PathBuf>,
 }
@@ -31,6 +38,23 @@ struct Destination {
     revision: u64,
     /// The file as Foliq last wrote it, to notice changes made elsewhere.
     stamp: Option<Stamp>,
+    /// Whether the file links to its photographs or contains them. A file is
+    /// never overwritten with the other format.
+    #[serde(default)]
+    linked: bool,
+}
+struct OpenedFile {
+    target: PathBuf,
+    stamp: Stamp,
+    /// The photographs of a linked project. None for a portable one.
+    links: Option<Vec<(String, Link)>>,
+}
+/// A linked project as the webview receives it, without any path.
+#[derive(Serialize)]
+struct LinkedView {
+    format: &'static str,
+    project: Box<RawValue>,
+    photos: BTreeMap<String, Status>,
 }
 type Stamp = (u64, SystemTime);
 
@@ -46,7 +70,30 @@ enum Mode {
 struct Document<'a> {
     project_id: &'a str,
     revision: u64,
+    /// The complete portable file, or only the design of a linked project.
     data: &'a [u8],
+    /// Set for a linked project.
+    photos: Option<&'a Photos>,
+}
+impl Document<'_> {
+    /// Relative paths depend on where the file goes.
+    fn contents(&self, target: &Path) -> Result<Cow<'_, [u8]>, SaveError> {
+        let Some(photos) = self.photos else {
+            return Ok(self.data.into());
+        };
+        let design = std::str::from_utf8(self.data).map_err(|_| invalid())?;
+        match linked::encode(design, photos, target) {
+            Ok(data) => Ok(data.into()),
+            Err(FormatError::Unlinked(name)) => Err(SaveError::new(
+                "failed",
+                format!("{name} is no longer linked to a file. Refresh it, then save again."),
+            )),
+            Err(_) => Err(invalid()),
+        }
+    }
+}
+fn invalid() -> SaveError {
+    SaveError::new("invalid", "The save request was not valid. Nothing was saved.")
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -86,9 +133,9 @@ impl SaveError {
 pub async fn save_project(
     window: WebviewWindow,
     session: State<'_, ProjectSession>,
+    photos: State<'_, Photos>,
     request: Request<'_>,
 ) -> Result<Outcome, SaveError> {
-    let invalid = || SaveError::new("invalid", "The save request was not valid. Nothing was saved.");
     let InvokeBody::Raw(data) = request.body() else {
         return Err(invalid());
     };
@@ -107,10 +154,16 @@ pub async fn save_project(
         Some("saveAs") => Mode::SaveAs,
         _ => return Err(invalid()),
     };
+    let photos = match header("x-project-format").as_deref() {
+        Some("linked") => Some(&*photos),
+        Some("portable") => None,
+        _ => return Err(invalid()),
+    };
     let document = Document {
         project_id: &project_id,
         revision,
         data,
+        photos,
     };
     session.save(&document, mode, || {
         choose_target(&window, &safe_name(&name))
@@ -119,7 +172,8 @@ pub async fn save_project(
 }
 
 /// Asks for a project file and returns its contents, or nothing if cancelled.
-/// The current project keeps its file until `adopt_project` is called.
+/// A portable project is returned as it is, a linked one as `LinkedView`.
+/// The current project keeps its file and photographs until `adopt_project` is called.
 #[tauri::command]
 pub async fn open_project(
     window: WebviewWindow,
@@ -140,15 +194,16 @@ pub async fn open_project(
     session.read(target).map(Response::new)
 }
 
-/// Makes the file that was just opened the project's own file. Call only after
-/// its contents were validated and shown.
+/// Makes the file that was just opened the project's own file, and links its
+/// photographs. Call only after its contents were validated and kept.
 #[tauri::command]
 pub fn adopt_project(
     session: State<'_, ProjectSession>,
+    photos: State<'_, Photos>,
     id: String,
     revision: u64,
 ) -> Option<SavedFile> {
-    session.adopt(id, revision)
+    session.adopt(id, revision, &photos)
 }
 
 /// Forgets the destination. Call when another project is opened, because copies
@@ -217,23 +272,56 @@ impl ProjectSession {
             ));
         }
         let data = fs::read(&target).map_err(unreadable)?;
-        *opened = Some((target, stamp));
+        let (data, links) = match linked::kind(&data) {
+            Kind::Portable => (data, None),
+            _ => {
+                let found = linked::decode(&data, &target).map_err(|error| match error {
+                    FormatError::Newer => SaveError::new(
+                        "invalid",
+                        "This project was made with a newer version of Foliq.",
+                    ),
+                    _ => SaveError::new(
+                        "invalid",
+                        "This file is damaged or is not a Foliq project.",
+                    ),
+                })?;
+                let view = LinkedView {
+                    format: "foliq-studio-opened",
+                    project: found.project,
+                    photos: found.photos,
+                };
+                let data = serde_json::to_vec(&view)
+                    .map_err(|error| SaveError::new("failed", error.to_string()))?;
+                (data, Some(found.links))
+            }
+        };
+        *opened = Some(OpenedFile {
+            target,
+            stamp,
+            links,
+        });
         Ok(data)
     }
 
-    fn adopt(&self, project_id: String, revision: u64) -> Option<SavedFile> {
+    fn adopt(&self, project_id: String, revision: u64, photos: &Photos) -> Option<SavedFile> {
         let opened = self
             .opened
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        let (target, stamp) = opened?;
+        let OpenedFile {
+            target,
+            stamp,
+            links,
+        } = opened?;
         let destination = Destination {
             project_id,
             target,
             revision,
             stamp: Some(stamp),
+            linked: links.is_some(),
         };
+        photos.replace(links.unwrap_or_default());
         let mut current = self.lock();
         if self.remember(&destination).is_err() {
             let _ = self.forget();
@@ -276,12 +364,13 @@ impl ProjectSession {
         document: &Document,
         target: PathBuf,
     ) -> Result<Outcome, SaveError> {
-        write_atomic(&target, document.data).map_err(|error| SaveError::io(&error))?;
+        write_atomic(&target, &document.contents(&target)?).map_err(|error| SaveError::io(&error))?;
         let destination = Destination {
             project_id: document.project_id.into(),
             stamp: stamp(&target).ok(),
             target,
             revision: document.revision,
+            linked: document.photos.is_some(),
         };
         // The project itself is saved, so a failure here is not a failed save:
         // the next launch simply asks for the file again.
@@ -309,6 +398,7 @@ impl ProjectSession {
             let known = session
                 .as_ref()
                 .filter(|current| current.project_id == document.project_id)
+                .filter(|current| current.linked == document.photos.is_some())
                 .cloned();
             if let Some(current) = known {
                 check_revision(&current, document)?;
@@ -326,6 +416,7 @@ impl ProjectSession {
         {
             check_revision(current, document)?;
         }
+        check_format(&target, document.photos.is_some())?;
         self.write(&mut session, document, target)
     }
 }
@@ -344,6 +435,27 @@ fn check_revision(current: &Destination, document: &Document) -> Result<(), Save
         ));
     }
     Ok(())
+}
+
+/// Projects from earlier versions contain the only copy of their photographs,
+/// so a linked project must not replace one, even if the user agreed in the
+/// save dialog. A file from a newer version is protected too.
+fn check_format(target: &Path, linked: bool) -> Result<(), SaveError> {
+    let data = match fs::read(target) {
+        Ok(data) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(SaveError::io(&error)),
+    };
+    let message = match (linked::kind(&data), linked) {
+        (Kind::Portable, true) => {
+            "That file is an older project that contains its photos. It was not replaced. Choose another name."
+        }
+        (Kind::Linked, false) | (Kind::Newer, _) => {
+            "That file is a project in another format. It was not replaced. Choose another name."
+        }
+        _ => return Ok(()),
+    };
+    Err(SaveError::new("format", message))
 }
 
 fn check_unchanged(current: &Destination) -> Result<(), SaveError> {
@@ -386,8 +498,10 @@ mod tests {
             project_id,
             revision,
             data,
+            photos: None,
         }
     }
+    const PORTABLE: &[u8] = br#"{"format":"foliq-studio-portable","version":1}"#;
     fn no_dialog() -> Result<Option<PathBuf>, SaveError> {
         panic!("this save must not open a dialog")
     }
@@ -621,11 +735,11 @@ mod tests {
     fn an_opened_file_becomes_the_destination_only_when_adopted() {
         let folder = folder("project-open");
         let (current, other) = (folder.join("Current.foliq"), folder.join("Other.foliq"));
-        fs::write(&other, b"other").unwrap();
+        fs::write(&other, PORTABLE).unwrap();
         let session = started(&current);
         let before = session.lock().clone();
 
-        assert_eq!(session.read(other.clone()).unwrap(), b"other");
+        assert_eq!(session.read(other.clone()).unwrap(), PORTABLE);
         assert_eq!(*session.lock(), before);
         // An invalid file is never adopted, so the current project still saves.
         session
@@ -634,9 +748,9 @@ mod tests {
         assert_eq!(fs::read(&current).unwrap(), b"three");
 
         // A copy with the same ID and a lower revision is still its own file.
-        let file = session.adopt("a".into(), 1).unwrap();
+        let file = session.adopt("a".into(), 1, &Photos::default()).unwrap();
         assert_eq!((file.name.as_str(), file.revision), ("Other.foliq", 1));
-        assert_eq!(session.adopt("a".into(), 1), None);
+        assert_eq!(session.adopt("a".into(), 1, &Photos::default()), None);
         session
             .save(&document("a", 2, b"edited"), Mode::Save, no_dialog)
             .unwrap();
@@ -649,14 +763,93 @@ mod tests {
     fn a_file_changed_after_opening_is_not_overwritten() {
         let folder = folder("project-open-changed");
         let target = folder.join("Album.foliq");
-        fs::write(&target, b"opened").unwrap();
+        fs::write(&target, PORTABLE).unwrap();
         let session = ProjectSession::default();
         session.read(target.clone()).unwrap();
         fs::write(&target, b"edited elsewhere").unwrap();
-        session.adopt("a".into(), 1).unwrap();
+        session.adopt("a".into(), 1, &Photos::default()).unwrap();
         let edit = document("a", 2, b"two");
         assert_eq!(code(session.save(&edit, Mode::Save, no_dialog)), "changed");
         assert_eq!(fs::read(&target).unwrap(), b"edited elsewhere");
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A linked album with one photograph, saved as `Album.foliq`.
+    fn linked_album(folder: &Path) -> (ProjectSession, Photos, String) {
+        let photo = folder.join("DSC_0001.jpg");
+        fs::write(&photo, b"\xff\xd8\xff\xe0 a small photograph").unwrap();
+        let photos = Photos::default();
+        let linked = photos.link("v1", &photo).unwrap();
+        let design = format!(
+            r#"{{"assets":[{{"version":"v1","filename":"DSC_0001.jpg","fingerprint":"{}"}}]}}"#,
+            linked.fingerprint
+        );
+        let session = ProjectSession::default();
+        let edit = Document {
+            photos: Some(&photos),
+            ..document("a", 1, design.as_bytes())
+        };
+        session
+            .save(&edit, Mode::Save, || Ok(Some(folder.join("Album.foliq"))))
+            .unwrap();
+        (session, photos, design)
+    }
+
+    #[test]
+    fn a_linked_project_opens_with_its_photographs_and_without_paths() {
+        let folder = folder("project-linked");
+        let (_, _, design) = linked_album(&folder);
+        let target = folder.join("Album.foliq");
+        let session = ProjectSession::default();
+        let view = String::from_utf8(session.read(target.clone()).unwrap()).unwrap();
+        assert!(view.contains(&design) && view.contains(r#""photos":{"v1":"ready"}"#));
+        assert!(!view.contains(folder.to_str().unwrap()));
+
+        // Nothing is linked until the project is adopted, and then only its own.
+        let photos = Photos::default();
+        photos.link("old", &folder.join("DSC_0001.jpg")).unwrap();
+        session.adopt("a".into(), 1, &photos).unwrap();
+        assert!(photos.get("v1").is_some() && photos.get("old").is_none());
+        let edit = Document {
+            photos: Some(&photos),
+            ..document("a", 2, design.as_bytes())
+        };
+        session.save(&edit, Mode::Save, no_dialog).unwrap();
+        assert_eq!(linked::kind(&fs::read(&target).unwrap()), Kind::Linked);
+        let unlinked = Photos::default();
+        let edit = Document {
+            photos: Some(&unlinked),
+            ..document("a", 3, design.as_bytes())
+        };
+        let before = fs::read(&target).unwrap();
+        assert_eq!(code(session.save(&edit, Mode::Save, no_dialog)), "failed");
+        assert_eq!(fs::read(&target).unwrap(), before);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn one_format_never_replaces_the_other() {
+        let folder = folder("project-formats");
+        let (session, photos, design) = linked_album(&folder);
+        let (target, old) = (folder.join("Album.foliq"), folder.join("Old.foliq"));
+        fs::write(&old, PORTABLE).unwrap();
+        let linked = Document {
+            photos: Some(&photos),
+            ..document("a", 2, design.as_bytes())
+        };
+        let to_old = || Ok(Some(old.clone()));
+        assert_eq!(code(session.save(&linked, Mode::SaveAs, to_old)), "format");
+        assert_eq!(fs::read(&old).unwrap(), PORTABLE);
+        // The first file is still the destination.
+        session.save(&linked, Mode::Save, no_dialog).unwrap();
+
+        // Saved in the other format, the same project asks for another file.
+        let before = fs::read(&target).unwrap();
+        let portable = document("a", 3, PORTABLE);
+        let to_linked = || Ok(Some(target.clone()));
+        assert_eq!(code(session.save(&portable, Mode::Save, to_linked)), "format");
+        assert_eq!(fs::read(&target).unwrap(), before);
+        session.save(&portable, Mode::Save, to_old).unwrap();
         fs::remove_dir_all(folder).unwrap();
     }
 
@@ -664,7 +857,9 @@ mod tests {
     fn unreadable_files_cannot_be_adopted() {
         let folder = folder("project-open-invalid");
         let (valid, empty, large) = (folder.join("a"), folder.join("b"), folder.join("c"));
-        fs::write(&valid, b"valid").unwrap();
+        fs::write(&valid, PORTABLE).unwrap();
+        let unknown = folder.join("d");
+        fs::write(&unknown, b"{\"format\":\"foliq-v6\",\"version\":6}").unwrap();
         fs::write(&empty, b"").unwrap();
         // Sparse: takes no real disk space.
         fs::File::create(&large)
@@ -674,12 +869,13 @@ mod tests {
         for (path, expected) in [
             (empty, "invalid"),
             (large, "invalid"),
+            (unknown, "invalid"),
             (folder.join("gone"), "failed"),
         ] {
             let session = ProjectSession::default();
             session.read(valid.clone()).unwrap();
             assert_eq!(session.read(path).unwrap_err().code, expected);
-            assert_eq!(session.adopt("a".into(), 1), None);
+            assert_eq!(session.adopt("a".into(), 1, &Photos::default()), None);
         }
         fs::remove_dir_all(folder).unwrap();
     }

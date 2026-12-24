@@ -67,7 +67,7 @@ test("layouts, auto design and preview work from the editor toolbars in every wo
     .locator("input[type=file]")
     .first()
     .setInputFiles("public/demo/together.jpg");
-  await expect(page.locator(".toast")).toContainText("1 photos imported");
+  await expect(page.locator(".toast")).toContainText("1 photo imported");
   expect(await spreads(page)).toContain("/ 6");
   await dock(page).getByRole("button", { name: "Auto design" }).click();
   await expect(page.locator(".spread-navigation strong")).toContainText(

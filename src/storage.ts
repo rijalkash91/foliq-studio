@@ -64,17 +64,20 @@ function demoUrl(source: string): string {
   return `${import.meta.env.BASE_URL}${source.slice(1)}`;
 }
 
+/** Every asset that the project or its undo history refers to. */
+export const allAssets = (snapshot: Snapshot): Asset[] =>
+  [snapshot.project, ...snapshot.past, ...snapshot.future].flatMap(
+    (p) => p.assets,
+  );
+
+/** URLs of stored and bundled originals. Versions in `skip` have their own. */
 export async function loadUrls(
   snapshot: Snapshot,
+  skip: object = {},
 ): Promise<Record<string, string>> {
-  const assets = [
-    ...snapshot.project.assets,
-    ...snapshot.past.flatMap((p) => p.assets),
-    ...snapshot.future.flatMap((p) => p.assets),
-  ];
   const urls: Record<string, string> = {};
-  for (const a of assets) {
-    if (urls[a.version]) continue;
+  for (const a of allAssets(snapshot)) {
+    if (urls[a.version] || a.version in skip) continue;
     const blob = await readOriginal(a.version);
     if (blob) urls[a.version] = URL.createObjectURL(blob);
     else if (a.source) urls[a.version] = demoUrl(a.source);
@@ -84,6 +87,9 @@ export async function loadUrls(
 export function readImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const image = new Image();
+    // Otherwise WebKit shows a linked photograph but refuses to export it.
+    if (/^(foliq-photo:|https?:\/\/foliq-photo\.)/.test(src))
+      image.crossOrigin = "anonymous";
     image.onload = () => resolve(image);
     image.onerror = () =>
       reject(
@@ -91,6 +97,12 @@ export function readImage(src: string): Promise<HTMLImageElement> {
       );
     image.src = src;
   });
+}
+export function checkPixels(image: HTMLImageElement, name: string) {
+  if (image.naturalWidth * image.naturalHeight > 120_000_000)
+    throw new Error(
+      `${name}: images above 120 megapixels are not supported in this alpha.`,
+    );
 }
 export async function importImage(
   file: File,
@@ -105,10 +117,7 @@ export async function importImage(
   const url = URL.createObjectURL(file);
   try {
     const image = await readImage(url);
-    if (image.naturalWidth * image.naturalHeight > 120_000_000)
-      throw new Error(
-        `${file.name}: images above 120 megapixels are not supported in this alpha.`,
-      );
+    checkPixels(image, file.name);
     const digest = await crypto.subtle.digest(
       "SHA-256",
       await file.arrayBuffer(),
@@ -219,12 +228,14 @@ const portableLimit = 500 * 1024 * 1024;
 export async function portableBlob(
   project: Project,
   pendingFiles: Map<string, Blob> = new Map(),
+  readLinked?: (version: string) => Promise<Blob> | undefined,
 ): Promise<Blob> {
   const files: Record<string, string> = {};
   let encoded = 0;
   for (const a of project.assets) {
     const blob =
       pendingFiles.get(a.version) ||
+      (await readLinked?.(a.version)) ||
       (await readOriginal(a.version)) ||
       (a.source ? await (await fetch(demoUrl(a.source))).blob() : undefined);
     if (!blob) throw new Error(`Original missing: ${a.filename}`);

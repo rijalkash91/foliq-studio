@@ -1940,6 +1940,16 @@ select:focus-visible {
   object-fit: cover;
   border-radius: 4px;
 }
+.retouch-photo .missing-image {
+  width: 45px;
+  height: 48px;
+  flex: none;
+  border-radius: 4px;
+}
+.finding-thumbnail.missing-image span,
+.retouch-photo .missing-image span {
+  display: none;
+}
 .finding-group .finding > span {
   flex: 1;
 }

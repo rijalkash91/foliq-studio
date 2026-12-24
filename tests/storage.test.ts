@@ -32,6 +32,44 @@ test("failed original write aborts the entire document transaction", async () =>
   await assert.rejects(() => saveSnapshot(next, files));
   assert.deepEqual(await readSnapshot(), before);
 });
+test("a backup of a linked project contains the linked originals", async () => {
+  const project = blankProject();
+  project.assets = [
+    {
+      id: "a",
+      version: "linked-1",
+      filename: "a.jpg",
+      path: "a.jpg",
+      width: 1,
+      height: 1,
+      bytes: 5,
+      fingerprint: "a",
+      review: false,
+    },
+  ];
+  // Node has no FileReader, which is all that is replaced here.
+  const scope = globalThis as unknown as Record<string, unknown>;
+  scope.FileReader = class {
+    result = "";
+    onload = () => {};
+    async readAsDataURL(blob: Blob) {
+      this.result = `data:${blob.type};base64,${Buffer.from(await blob.arrayBuffer()).toString("base64")}`;
+      this.onload();
+    }
+  };
+  try {
+    const backup = await portableBlob(project, new Map(), async (version) => {
+      assert.equal(version, "linked-1");
+      return new Blob(["photo"], { type: "image/jpeg" });
+    });
+    assert.deepEqual(JSON.parse(await backup.text()).files, {
+      "linked-1": `data:image/jpeg;base64,${btoa("photo")}`,
+    });
+    await assert.rejects(portableBlob(project), /Original missing: a.jpg/);
+  } finally {
+    delete scope.FileReader;
+  }
+});
 test("an album too large to reopen is refused before it is written", async () => {
   const project = blankProject();
   project.assets = [

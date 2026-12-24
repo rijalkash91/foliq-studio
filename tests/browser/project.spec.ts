@@ -8,15 +8,20 @@ import { blankProject } from "../../src/model.ts";
 type Native = {
   dialogs: (string | null)[];
   asked: string[];
-  saves: { mode: string; revision: number; name: string }[];
+  saves: { mode: string; revision: number; name: string; format: string }[];
   file: { id: string; name: string; revision: number } | null;
   error: { code: string; message: string } | null;
   released: number;
   opens: ({ name: string; text: string } | null)[];
   opened: number;
   pending: string | null;
+  pendingLinks: Native["links"];
   unsaved: boolean;
   quits: number;
+  chooses: string[][];
+  chosen: string[];
+  links: Record<string, { filename: string; status: string }>;
+  checks: number;
 };
 const native = (page: Page) =>
   page.evaluate(
@@ -52,8 +57,13 @@ test.beforeEach(async ({ page }) => {
           opens: [],
           opened: 0,
           pending: null,
+          pendingLinks: {},
           unsaved: false,
           quits: 0,
+          chooses: [],
+          chosen: [],
+          links: {},
+          checks: 0,
         }),
       );
     localStorage.setItem("foliq-workspace", "studio");
@@ -98,10 +108,49 @@ test.beforeEach(async ({ page }) => {
         const next = state.opens.shift();
         state.opened++;
         state.pending = next?.name ?? null;
+        state.pendingLinks = {};
+        if (next?.text.startsWith('{"format":"foliq-studio-opened"')) {
+          const { project, photos } = JSON.parse(next.text);
+          for (const a of project.assets)
+            if (a.version in photos)
+              state.pendingLinks[a.version] = {
+                filename: a.filename,
+                status: photos[a.version],
+              };
+        }
         return done(new TextEncoder().encode(next?.text ?? "").buffer);
       }
+      if (command === "choose_photos") {
+        state.chosen = state.chooses.shift() ?? [];
+        return done(state.chosen);
+      }
+      if (command === "link_photo" || command === "refresh_photo") {
+        const filename =
+          command === "link_photo"
+            ? state.chosen[data.index]
+            : state.links[data.from].filename;
+        state.links[data.id] = { filename, status: "ready" };
+        return done({ filename, bytes: 9, fingerprint: `sha-${data.id}` });
+      }
+      if (command === "remember_photos") return;
+      if (command === "check_photos") {
+        state.checks++;
+        if (data.forgetOthers)
+          for (const id of Object.keys(state.links))
+            if (!data.ids.includes(id)) delete state.links[id];
+        return done(
+          Object.fromEntries(
+            data.ids
+              .filter((id: string) => id in state.links)
+              .map((id: string) => [id, state.links[id].status]),
+          ),
+        );
+      }
+      if (command === "read_photo")
+        return (await fetch("/demo/celebration.jpg")).arrayBuffer();
       if (command === "adopt_project") {
         if (!state.pending) return null;
+        state.links = state.pendingLinks;
         state.file = {
           id: data.id,
           name: state.pending,
@@ -116,7 +165,14 @@ test.beforeEach(async ({ page }) => {
       const id = header("x-project-id"),
         mode = header("x-save-mode"),
         revision = Number(header("x-project-revision"));
-      const saved = JSON.parse(new TextDecoder().decode(data)).project;
+      const format = header("x-project-format"),
+        contents = JSON.parse(new TextDecoder().decode(data)),
+        saved = format === "linked" ? contents : contents.project;
+      if (
+        format === "linked" &&
+        saved.assets.some((a: any) => !a.source && !(a.version in state.links))
+      )
+        throw "a photograph has no link";
       if (saved.id !== id || saved.revision !== revision)
         throw "the headers do not describe the data";
       if (state.error) throw state.error;
@@ -127,11 +183,12 @@ test.beforeEach(async ({ page }) => {
         if (!name) return done({ status: "cancelled" });
       }
       state.file = { id, name, revision };
-      state.saves.push({ mode, revision, name });
+      state.saves.push({ mode, revision, name, format });
       return done({ status: "saved", name, revision });
     };
     scope.__TAURI_INTERNALS__ = {
       invoke,
+      convertFileSrc: (id: string) => `/demo/celebration.jpg?photo=${id}`,
       transformCallback: (callback: unknown) => callback,
     };
     scope.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
@@ -365,47 +422,18 @@ test("a cancelled, damaged or unsupported file leaves the project and its file a
   expect((await native(page)).saves.at(-1)!.name).toBe("Wedding.foliq");
 });
 
-test("the frozen v1 file opens with its exact design, and a linked file is refused for now", async ({
-  page,
-}) => {
+test("the frozen v1 file opens with its exact design", async ({ page }) => {
   const fixture = (name: string) =>
     readFileSync(new URL(`../fixtures/${name}`, import.meta.url), "utf8");
   const text = fixture("portable-v1.foliq");
   await save(page, "Wedding.foliq");
   await setNative(page, {
-    opens: [
-      { name: "Linked.foliq", text: fixture("linked-v1/Album.foliq") },
-      { name: "Old.foliq", text },
-    ],
+    opens: [{ name: "Old.foliq", text }],
   });
-  await menu(page, "Open project…");
-  await expect(page.locator(".toast")).toContainText("Unsupported project");
-  await expect(title(page, "A day to remember")).toBeVisible();
-  await expect(status(page)).toHaveAttribute("title", "Saved to Wedding.foliq");
-
   await menu(page, "Open project…");
   await expect(title(page, "Fixture album")).toBeVisible();
   await expect(status(page)).toHaveAttribute("title", "Saved to Old.foliq");
-  const stored = await page.evaluate(
-    () =>
-      new Promise((resolve, reject) => {
-        const open = indexedDB.open("foliq-studio-alpha");
-        open.onerror = () => reject(open.error);
-        open.onsuccess = () => {
-          const db = open.result;
-          const read = db
-            .transaction("documents")
-            .objectStore("documents")
-            .get("active");
-          read.onerror = () => reject(read.error);
-          read.onsuccess = () => {
-            db.close();
-            resolve(read.result.project);
-          };
-        };
-      }),
-  );
-  expect(stored).toEqual(JSON.parse(text).project);
+  expect(await stored(page)).toEqual(JSON.parse(text).project);
 });
 
 test("a copy with the same ID never saves over the first file", async ({
@@ -574,4 +602,177 @@ test("quitting warns when the recovery copy cannot be written either", async ({
   await requestClose(page);
   await expect(dialog(page)).toContainText("your changes will be lost");
   expect(await quits(page)).toBe(0);
+});
+
+// The frozen linked album as Rust hands it over, without any path.
+const opened = (photos: Record<string, string>) => {
+  const { project } = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/linked-v1/Album.foliq", import.meta.url),
+      "utf8",
+    ),
+  );
+  return JSON.stringify({ format: "foliq-studio-opened", project, photos });
+};
+const allReady = {
+  "photo-1-v1": "ready",
+  "photo-2-v1": "ready",
+  "photo-3-v1": "ready",
+};
+const openLinked = async (page: Page, photos: Record<string, string>) => {
+  await setNative(page, {
+    opens: [{ name: "Album.foliq", text: opened(photos) }],
+  });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect(title(page, "Fixture album")).toBeVisible();
+};
+const setPhoto = async (page: Page, version: string, status: string) => {
+  const { links } = await native(page);
+  links[version].status = status;
+  await setNative(page, { links });
+};
+const refocus = (page: Page) =>
+  page.evaluate(() => window.dispatchEvent(new Event("focus")));
+const stored = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise<any>((resolve, reject) => {
+        const open = indexedDB.open("foliq-studio-alpha");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const db = open.result;
+          const read = db
+            .transaction("documents")
+            .objectStore("documents")
+            .get("active");
+          read.onerror = () => reject(read.error);
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result.project);
+          };
+        };
+      }),
+  );
+const tile = (page: Page, name: string) =>
+  page.locator(".asset-tile", { hasText: name });
+const view = (page: Page, name: RegExp) =>
+  page.getByRole("button", { name }).first().click();
+
+test("new photos are linked, saved without originals and kept after a restart", async ({
+  page,
+}) => {
+  await setNative(page, { chooses: [[], ["DSC_1.jpg", "DSC_2.jpg"]] });
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect.poll(async () => (await native(page)).chooses.length).toBe(1);
+  await expect(status(page)).toHaveText("Not saved yet");
+  await expect(page.locator(".asset-tile")).toHaveCount(8);
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await expect(page.locator(".toast")).toContainText("2 photos imported");
+  await expect(tile(page, "DSC_2.jpg").locator("img")).toBeVisible();
+  await save(page, "Wedding.foliq");
+  expect((await native(page)).saves).toMatchObject([{ format: "linked" }]);
+
+  await page.reload();
+  await expect(tile(page, "DSC_1.jpg").locator("img")).toBeVisible();
+  await expect(status(page)).toHaveText("Saved");
+});
+
+test("missing and changed photos are marked, block export and recover", async ({
+  page,
+}) => {
+  await openLinked(page, {
+    ...allReady,
+    "photo-1-v1": "missing",
+    "photo-2-v1": "changed",
+  });
+  await expect(page.locator(".toast")).toContainText("2 photos are missing");
+  await expect(status(page)).toHaveText("Saved");
+  await expect(tile(page, "Majlis é.jpg").locator("img")).toBeVisible();
+  const tiles = tile(page, "DSC_0001.jpg");
+  await expect(tiles.nth(0)).toContainText("Original missing");
+  await expect(tiles.nth(1)).toContainText("Changed on disk");
+  await expect(tiles.locator("img")).toHaveCount(0);
+
+  await page
+    .getByRole("button", { name: /^Export/ })
+    .first()
+    .click();
+  await expect(page.getByRole("dialog")).toContainText(
+    "2 errors must be resolved",
+  );
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: "Export proof" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  // The drive is connected again, and the photo itself is the same one.
+  await setPhoto(page, "photo-1-v1", "ready");
+  await refocus(page);
+  await expect(tiles.nth(0).locator("img")).toBeVisible();
+  await expect(status(page)).toHaveText("Saved");
+});
+
+test("refreshing a changed photo uses the file in its place and keeps the crop", async ({
+  page,
+}) => {
+  await openLinked(page, allReady);
+  const before = JSON.parse(opened(allReady)).project;
+  await setPhoto(page, "photo-1-v1", "changed");
+  await refocus(page);
+  await expect(page.locator(".toast")).toContainText("1 photo is missing");
+  await view(page, /^Retouch/);
+  const row = page.locator(".table-row", { hasText: "Camera A" });
+  await expect(row).toContainText("Changed on disk");
+  await row.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.locator(".toast")).toContainText("existing crops");
+  await expect(row).toContainText("Original available");
+  await expect(status(page)).toHaveText("Unsaved changes");
+  await expect
+    .poll(async () => (await stored(page)).assets[0].version)
+    .not.toBe("photo-1-v1");
+  const after = await stored(page);
+  expect(after.spreads).toEqual(before.spreads);
+  expect(after.assets.slice(1)).toEqual(before.assets.slice(1));
+});
+
+test("a photo that changes just before export is not exported", async ({
+  page,
+}) => {
+  await openLinked(page, allReady);
+  await page
+    .getByRole("button", { name: /^Export/ })
+    .first()
+    .click();
+  await setPhoto(page, "photo-2-v1", "changed");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Export proof" })
+    .click();
+  await expect(page.locator(".toast")).toContainText("1 photo is missing");
+  await expect(
+    page.getByRole("dialog").getByRole("button", { name: "Export proof" }),
+  ).toBeDisabled();
+});
+
+test("a project that contains its originals keeps doing so", async ({
+  page,
+}) => {
+  const text = readFileSync(
+    new URL("../fixtures/portable-v1.foliq", import.meta.url),
+    "utf8",
+  );
+  await setNative(page, { opens: [{ name: "Old.foliq", text }] });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect(title(page, "Fixture album")).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Import", exact: true }).click();
+  await (await chooser).setFiles("public/demo/together.jpg");
+  await expect(tile(page, "together.jpg").locator("img")).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(status(page)).toHaveText("Saved");
+  expect((await native(page)).saves).toMatchObject([
+    { format: "portable", name: "Old.foliq" },
+  ]);
 });

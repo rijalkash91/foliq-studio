@@ -4,11 +4,13 @@
 //! refers to a photograph by an ID and never learns or chooses its path. A file
 //! that changed since it was linked is refused instead of shown silently.
 
-use serde::Serialize;
+use crate::save::write_atomic;
+use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    fs::File,
+    collections::{BTreeMap, HashMap, HashSet},
+    fs::{self, File},
     io::{self, Read, Seek},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -16,8 +18,9 @@ use std::{
 };
 use tauri::{
     http::{header, Method, Request, Response, StatusCode},
-    Manager, Runtime, UriSchemeContext, UriSchemeResponder,
+    ipc, AppHandle, Manager, Runtime, State, UriSchemeContext, UriSchemeResponder, WebviewWindow,
 };
+use tauri_plugin_dialog::DialogExt;
 
 pub const SCHEME: &str = "foliq-photo";
 /// Matches the import limit in `src/storage.ts`.
@@ -28,10 +31,14 @@ pub struct Photos {
     links: Mutex<HashMap<String, Link>>,
     /// One file is read at a time, so many thumbnails cannot fill the memory.
     reading: Mutex<()>,
+    /// Files the user just chose, until each is linked by its position.
+    chosen: Mutex<Vec<PathBuf>>,
+    /// Remembers the links between launches, for work that has no file yet.
+    store: Option<PathBuf>,
 }
 
 /// Where a photograph is expected and how to recognise it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Link {
     /// Tried in order. The first is also what a relative path is made from.
     pub(crate) places: Vec<PathBuf>,
@@ -59,6 +66,27 @@ pub struct Linked {
     pub fingerprint: String,
 }
 
+/// What the webview is told about a linked photograph on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ready,
+    Missing,
+    Changed,
+    /// Present, but macOS or the drive does not allow reading it.
+    Unreadable,
+}
+impl From<Result<(), PhotoError>> for Status {
+    fn from(result: Result<(), PhotoError>) -> Self {
+        match result {
+            Ok(()) => Self::Ready,
+            Err(PhotoError::Missing) => Self::Missing,
+            Err(PhotoError::Changed | PhotoError::Unsupported) => Self::Changed,
+            Err(PhotoError::Unreadable(_)) => Self::Unreadable,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub enum PhotoError {
     /// The file is gone, or its drive is disconnected.
@@ -78,7 +106,183 @@ impl From<io::Error> for PhotoError {
     }
 }
 
+impl PhotoError {
+    fn describe(&self, path: &Path) -> String {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        match self {
+            Self::Missing => format!("{name}: the file is no longer there."),
+            Self::Changed => format!("{name}: the file is still being written. Try again."),
+            Self::Unsupported => format!("{name}: use a JPEG, PNG or WebP smaller than 100 MB."),
+            Self::Unreadable(reason) => format!("{name}: the file could not be read. {reason}"),
+        }
+    }
+}
+
+/// Asks for photographs and returns their file names. Nothing is linked yet.
+#[tauri::command]
+pub async fn choose_photos(
+    window: WebviewWindow,
+    photos: State<'_, Photos>,
+    multiple: bool,
+) -> Result<Vec<String>, String> {
+    let dialog = window
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("Photos", &["jpg", "jpeg", "png", "webp"]);
+    let files = if multiple {
+        dialog.blocking_pick_files().unwrap_or_default()
+    } else {
+        dialog.blocking_pick_file().into_iter().collect()
+    };
+    let paths = files
+        .into_iter()
+        .map(|file| file.into_path().map_err(|error| error.to_string()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let names = paths.iter().map(|path| file_name(path)).collect();
+    *lock(&photos.chosen) = paths;
+    Ok(names)
+}
+
+/// Links one of the files from `choose_photos` as `id`.
+#[tauri::command]
+pub async fn link_photo(
+    photos: State<'_, Photos>,
+    index: usize,
+    id: String,
+) -> Result<Linked, String> {
+    let path = lock(&photos.chosen).get(index).cloned();
+    photos.link_new(&id, &path.ok_or("Choose the photo again.")?)
+}
+
+/// Links the file that is now in the place of the photograph `from` as `id`.
+#[tauri::command]
+pub async fn refresh_photo(
+    photos: State<'_, Photos>,
+    from: String,
+    id: String,
+) -> Result<Linked, String> {
+    photos.refresh(&from, &id)
+}
+
+/// Stores the links, so that unsaved work still has its photographs after a
+/// restart.
+#[tauri::command]
+pub async fn remember_photos(photos: State<'_, Photos>) -> Result<(), String> {
+    photos
+        .remember()
+        .map_err(|error| format!("The photos could not be linked: {error}"))
+}
+
+/// Looks for photographs on disk. IDs that are not linked are left out.
+/// `forget_others` drops links that no open work refers to.
+#[tauri::command]
+pub async fn check_photos(
+    photos: State<'_, Photos>,
+    ids: Vec<String>,
+    forget_others: bool,
+) -> Result<BTreeMap<String, Status>, String> {
+    if forget_others {
+        photos.keep_only(&ids);
+    }
+    Ok(photos.check(ids))
+}
+
+/// The bytes of a linked photograph, for a backup that contains originals.
+#[tauri::command]
+pub async fn read_photo(photos: State<'_, Photos>, id: String) -> Result<ipc::Response, String> {
+    match photos.read(&id) {
+        Ok((data, _)) => Ok(ipc::Response::new(data)),
+        Err(_) => Err("An original is missing or has changed. See Preflight.".into()),
+    }
+}
+
 impl Photos {
+    pub fn load(app: &AppHandle) -> Self {
+        match app.path().app_data_dir() {
+            Ok(folder) => Self::open(folder.join("photo-links.json")),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Without a readable record the photographs are shown as missing.
+    fn open(store: PathBuf) -> Self {
+        let links = fs::read(&store)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
+        Self {
+            links: Mutex::new(links),
+            store: Some(store),
+            ..Self::default()
+        }
+    }
+
+    fn remember(&self) -> io::Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        if let Some(folder) = store.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        // Held while writing, so an older set never replaces a newer one.
+        let links = lock(&self.links);
+        write_atomic(store, &serde_json::to_vec(&*links)?)
+    }
+
+    /// Makes the photographs of the project that was just opened the only ones.
+    pub(crate) fn replace(&self, links: Vec<(String, Link)>) {
+        *lock(&self.links) = links.into_iter().collect();
+        if self.remember().is_err() {
+            // Links of the previous project must not be used for this one.
+            if let Some(store) = &self.store {
+                let _ = fs::remove_file(store);
+            }
+        }
+    }
+
+    fn keep_only(&self, ids: &[String]) {
+        let ids: HashSet<_> = ids.iter().collect();
+        lock(&self.links).retain(|id, _| ids.contains(id));
+    }
+
+    fn check(&self, ids: Vec<String>) -> BTreeMap<String, Status> {
+        ids.into_iter()
+            .filter_map(|id| {
+                self.get(&id)?;
+                let status = self.find(&id).map(|_| ()).into();
+                Some((id, status))
+            })
+            .collect()
+    }
+
+    fn link_new(&self, id: &str, path: &Path) -> Result<Linked, String> {
+        if id.is_empty() || self.get(id).is_some() {
+            return Err("The photo could not be linked.".into());
+        }
+        self.link(id, path).map_err(|error| error.describe(path))
+    }
+
+    fn refresh(&self, from: &str, id: &str) -> Result<Linked, String> {
+        let link = self.get(from).ok_or("Choose the photo again.")?;
+        let place = link.places.iter().find(|path| path.exists());
+        self.link_new(id, place.ok_or("The photo is missing.")?)
+    }
+
+    /// Finds a linked photograph and remembers where.
+    fn find(&self, id: &str) -> Result<Found, PhotoError> {
+        let before = self.get(id).ok_or(PhotoError::Missing)?;
+        let mut link = before.clone();
+        let found = link.find()?;
+        if link != before {
+            // Unless it was linked anew meanwhile.
+            if let Some(current) = lock(&self.links).get_mut(id).filter(|c| **c == before) {
+                *current = link;
+            }
+        }
+        Ok(found)
+    }
+
     /// Links a file the user chose. `id` must be unique to this exact version.
     pub fn link(&self, id: &str, path: &Path) -> Result<Linked, PhotoError> {
         let mut found = open(path)?;
@@ -89,10 +293,7 @@ impl Photos {
             return Err(PhotoError::Changed);
         }
         let linked = Linked {
-            filename: path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default(),
+            filename: file_name(path),
             bytes: found.bytes,
             fingerprint: fingerprint.clone(),
         };
@@ -106,31 +307,18 @@ impl Photos {
         Ok(linked)
     }
 
-    /// Takes over links from an opened project, found or not.
-    pub fn restore(&self, links: impl IntoIterator<Item = (String, Link)>) {
-        lock(&self.links).extend(links);
-    }
-
     pub(crate) fn get(&self, id: &str) -> Option<Link> {
         lock(&self.links).get(id).cloned()
     }
 
     /// The bytes and media type of a linked photograph.
     fn read(&self, id: &str) -> Result<(Vec<u8>, &'static str), PhotoError> {
-        let mut link = self.get(id).ok_or(PhotoError::Missing)?;
         let _turn = lock(&self.reading);
-        let before = link.clone();
-        let mut found = link.find()?;
+        let mut found = self.find(id)?;
         let mut data = Vec::with_capacity(found.bytes as usize);
         found.file.read_to_end(&mut data)?;
-        if data.len() as u64 != link.bytes {
+        if data.len() as u64 != found.bytes {
             return Err(PhotoError::Changed);
-        }
-        if link != before {
-            // Remember where it was found, unless it was linked anew meanwhile.
-            if let Some(current) = lock(&self.links).get_mut(id).filter(|c| **c == before) {
-                *current = link;
-            }
         }
         Ok((data, found.kind))
     }
@@ -183,6 +371,12 @@ fn fingerprint(file: &mut File) -> io::Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -190,7 +384,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Opens a photograph, judged by its contents and not by its name.
 fn open(path: &Path) -> Result<Found, PhotoError> {
     // Checked before opening: opening a pipe would wait forever.
-    let found = std::fs::metadata(path)?;
+    let found = fs::metadata(path)?;
     if !found.is_file() || found.len() > SIZE_LIMIT {
         return Err(PhotoError::Unsupported);
     }
@@ -231,8 +425,9 @@ pub fn respond<R: Runtime>(
 
 fn answer(photos: &Photos, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let id = request.uri().path().trim_start_matches('/');
+    let id = percent_decode_str(id).decode_utf8_lossy();
     let result = if request.method() == Method::GET {
-        photos.read(id)
+        photos.read(&id)
     } else {
         Err(PhotoError::Unsupported)
     };
@@ -267,7 +462,6 @@ const ORIGIN: &str = "tauri://localhost";
 mod tests {
     use super::*;
     use crate::save::tests::{folder, names};
-    use std::fs;
 
     const JPEG: &[u8] = b"\xff\xd8\xff\xe0 a small photograph";
 
@@ -338,6 +532,49 @@ mod tests {
         fs::write(&path, other).unwrap();
         date(120);
         assert_eq!(get(&photos, "v1").status(), StatusCode::CONFLICT);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn links_survive_a_restart_until_no_work_needs_them() {
+        let folder = folder("photo-restart");
+        let (path, store) = (folder.join("a.jpg"), folder.join("data/links.json"));
+        fs::write(&path, JPEG).unwrap();
+        let photos = Photos::open(store.clone());
+        for id in ["v 1", "v2"] {
+            photos.link_new(id, &path).unwrap();
+        }
+        // An ID in use never starts to mean another photograph.
+        assert!(photos.link_new("v2", &path).is_err());
+        photos.remember().unwrap();
+
+        let photos = Photos::open(store.clone());
+        assert_eq!(get(&photos, "v%201").body(), JPEG);
+        photos.keep_only(&["v2".into()]);
+        let found = photos.check(vec!["v 1".into(), "v2".into(), "unknown".into()]);
+        assert_eq!(found, BTreeMap::from([("v2".into(), Status::Ready)]));
+        photos.replace(vec![]);
+        assert!(Photos::open(store.clone()).get("v2").is_none());
+        fs::write(&store, "damaged").unwrap();
+        assert!(Photos::open(store).get("v2").is_none());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn refreshing_links_the_new_file_and_keeps_the_old_version_apart() {
+        let folder = folder("photo-refresh");
+        let path = folder.join("a.jpg");
+        fs::write(&path, JPEG).unwrap();
+        let photos = Photos::default();
+        photos.link("v1", &path).unwrap();
+        fs::write(&path, [JPEG, b" retouched"].concat()).unwrap();
+        photos.refresh("v1", "v2").unwrap();
+        let found = photos.check(vec!["v1".into(), "v2".into()]);
+        assert_eq!(found["v1"], Status::Changed);
+        assert_eq!(found["v2"], Status::Ready);
+        fs::remove_file(&path).unwrap();
+        assert!(photos.refresh("v2", "v3").is_err());
+        assert_eq!(photos.check(vec!["v2".into()])["v2"], Status::Missing);
         fs::remove_dir_all(folder).unwrap();
     }
 

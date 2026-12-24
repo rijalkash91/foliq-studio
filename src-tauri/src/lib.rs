@@ -14,7 +14,7 @@ pub fn run() {
         .setup(|app| {
             app.manage(project::ProjectSession::load(app.handle()));
             app.manage(close::CloseGuard::default());
-            app.manage(photos::Photos::default());
+            app.manage(photos::Photos::load(app.handle()));
             #[cfg(target_os = "macos")]
             if !close::macos::install(app.handle()) {
                 eprintln!("Quit cannot ask about unsaved work");
@@ -29,6 +29,12 @@ pub fn run() {
             project::adopt_project,
             project::release_project,
             project::project_file,
+            photos::choose_photos,
+            photos::link_photo,
+            photos::refresh_photo,
+            photos::remember_photos,
+            photos::check_photos,
+            photos::read_photo,
             close::set_unsaved,
             close::quit_app
         ])

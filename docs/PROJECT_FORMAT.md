@@ -2,10 +2,10 @@
 
 Both kinds use the `.foliq` extension and are JSON. Foliq tells them apart by `format` and `version`, never by the extension.
 
-| `format`                | `version` | Photographs                | Status                                                 |
-| ----------------------- | --------- | -------------------------- | ------------------------------------------------------ |
-| `foliq-studio-portable` | 1         | Inside the file, as base64 | In use                                                 |
-| `foliq-studio-project`  | 1         | Linked                     | Written and tested in Rust, not used by the editor yet |
+| `format`                | `version` | Photographs                | Status                                   |
+| ----------------------- | --------- | -------------------------- | ---------------------------------------- |
+| `foliq-studio-portable` | 1         | Inside the file, as base64 | Older projects, backups and the web demo |
+| `foliq-studio-project`  | 1         | Linked                     | New projects on desktop                  |
 
 A file with a newer version is refused with its own error. A portable file is never read as a linked one, and saving must never replace one with the other format.
 

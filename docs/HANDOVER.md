@@ -6,7 +6,7 @@ Updated: 23 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. From V0.3.3, only the close and quit protection below is done. Autosave to the project file waits for the V0.3.2 linked format, because portable v1 rewrites every original on each save. The owner chooses the next task.
+- V0.3.1 is complete as a slice. From V0.3.3, only the close and quit protection below is done. Autosave to the project file is now possible for linked projects, but not implemented. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -47,16 +47,23 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 Approved plan: a JSON project file with a new format version that holds the design and links to the photographs, not their bytes. Old portable files stay readable and are never overwritten with the new format.
 
-- **a. Show and export from disk: done, not yet used by the editor.** `src-tauri/src/photos.rs` serves a linked photograph as `foliq-photo://localhost/<id>`. It only reads, refuses files that changed or are not JPEG, PNG or WebP, and never tells the webview a path.
-- **b. Format and fixtures: done, not yet used by the editor.** `src-tauri/src/linked.rs` writes and reads the format in [PROJECT_FORMAT.md](PROJECT_FORMAT.md). Frozen samples are in `tests/fixtures`: `portable-v1.foliq` and the folder `linked-v1`. Never regenerate them; add a new sample when a format changes.
-- c. Import, Save and Open with links; Missing and Changed states; blocked export.
+- **a. Show and export from disk: done.** `src-tauri/src/photos.rs` serves a linked photograph as `foliq-photo://localhost/<id>`. It only reads, refuses files that changed or are not JPEG, PNG or WebP, and never tells the webview a path.
+- **b. Format and fixtures: done.** `src-tauri/src/linked.rs` writes and reads the format in [PROJECT_FORMAT.md](PROJECT_FORMAT.md). Frozen samples are in `tests/fixtures`: `portable-v1.foliq` and the folder `linked-v1`. Never regenerate them; add a new sample when a format changes.
+- **c. Import, Save, Open and photo states: done.** See below.
 - d. Convert an old project; its photographs are copied beside the new project.
 
 Decisions by the owner: photographs from old projects are copied, a photograph overwritten by Lightroom is marked Changed until Refresh, and the extension stays `.foliq`.
 
-Finding for c: WebKit shows a linked photograph but refuses to export a canvas containing it (`SecurityError`) unless the image is loaded with `crossOrigin = "anonymous"`. `readImage` must set that for `foliq-photo:` URLs. An image already on screen can stay visible after its file changes, so Missing and Changed must be checked in Rust and not guessed from image errors.
+How c works:
 
-For c: `open_project` must call `linked::kind` first and send portable files to `parsePortable` as now. Give the webview only `Opened.project` and `Opened.photos`, and pass `Opened.links` to `Photos::restore` after `validateProject` accepts the design. Opening a file whose photographs have new dates reads every photograph once, so do it off the main thread and show progress.
+- A desktop project is linked unless it already contains originals (`isLinked` in `src/photos.ts`). A project never mixes both. Projects opened from a portable file keep storing copies until d.
+- The webview knows a photograph by its asset version. It chooses files with `choose_photos` and `link_photo`, which use positions and IDs, never paths. Paths are kept in `photo-links.json` in the app data folder, so recovered work still finds its photographs.
+- For a linked project the webview sends only the design to `save_project`; Rust adds the links for the chosen place. `open_project` returns the design and photo states, and `adopt_project` takes over the links.
+- `check_format` refuses to save one format over a file in the other, even if the user agreed in the save dialog.
+- Photographs are checked on launch, on open, when the window gets focus, before import or refresh, and before export. Missing and Changed photographs in the album are preflight errors, so export is blocked.
+- Refresh on a Changed photograph links the file in its place as a new version and keeps the crop. Otherwise it asks for a file. Undo returns to the old version, which then shows as Changed.
+- **Save a backup copy** still writes a portable file with the originals.
+- WebKit refuses to export a canvas with a linked photograph unless it was loaded with `crossOrigin = "anonymous"`; `readImage` does that. Playwright cannot catch a mistake here; use `photo_check` or the app.
 
 ## Run and check
 
@@ -66,6 +73,7 @@ For c: `open_project` must call `linked::kind` first and send portable files to 
 
 ## Known limits
 
-- Project files embed originals (portable v1): 500 MB limit, manual save only.
+- Manual save only. Portable projects and backups have a 500 MB limit.
+- Originals are shown at full size without proxies. Opening an album whose photographs have new dates reads every one of them once.
 - Force Quit, a crash or a power cut cannot ask; the recovery copy is at most about 600 ms behind.
 - Not tested natively: disk full, external drive removal, large albums.
