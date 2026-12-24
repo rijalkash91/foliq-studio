@@ -3,9 +3,10 @@ import type { LinkedPhotos } from "./photos.ts";
 
 /**
  * `save` reuses the project's own file; `saveAs` always asks for a new one.
+ * `auto` is `save` for autosave: it never asks, and is cancelled without a file.
  * `convert` uses the place chosen in `convertProject`.
  */
-export type SaveMode = "save" | "saveAs" | "convert";
+export type SaveMode = "save" | "saveAs" | "auto" | "convert";
 export type ProjectSaveResult =
   { status: "saved"; name: string; revision: number } | { status: "cancelled" };
 /**
@@ -83,18 +84,19 @@ export async function openProjectFile(): Promise<File | OpenedProject | null> {
   }
 }
 
+/** `linked` tells whether the file links to its photos or contains them. */
+export type ProjectFile = { name: string; revision: number; linked: boolean };
+
 /** Makes the file that was just opened this project's own file, with its photos. */
 export async function adoptProject(
   id: string,
   revision: number,
-): Promise<{ name: string; revision: number } | null> {
+): Promise<ProjectFile | null> {
   return invoke("adopt_project", { id, revision });
 }
 
 /** The file this project was last saved to, or null if it has none. */
-export async function projectFile(
-  id: string,
-): Promise<{ name: string; revision: number } | null> {
+export async function projectFile(id: string): Promise<ProjectFile | null> {
   return invoke("project_file", { id });
 }
 

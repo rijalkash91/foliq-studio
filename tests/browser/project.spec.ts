@@ -9,13 +9,16 @@ type Native = {
   dialogs: (string | null)[];
   asked: string[];
   saves: { mode: string; revision: number; name: string; format: string }[];
-  file: { id: string; name: string; revision: number } | null;
+  file: { id: string; name: string; revision: number; linked: boolean } | null;
   error: { code: string; message: string } | null;
+  /** Fails only autosave, which leaves work unsaved. */
+  autoError: Native["error"];
   released: number;
   opens: ({ name: string; text: string } | null)[];
   opened: number;
   pending: string | null;
   pendingLinks: Native["links"];
+  pendingLinked: boolean;
   unsaved: boolean;
   quits: number;
   chooses: string[][];
@@ -57,11 +60,13 @@ test.beforeEach(async ({ page }) => {
           saves: [],
           file: null,
           error: null,
+          autoError: null,
           released: 0,
           opens: [],
           opened: 0,
           pending: null,
           pendingLinks: {},
+          pendingLinked: false,
           unsaved: false,
           quits: 0,
           chooses: [],
@@ -117,7 +122,10 @@ test.beforeEach(async ({ page }) => {
         state.opened++;
         state.pending = next?.name ?? null;
         state.pendingLinks = {};
-        if (next?.text.startsWith('{"format":"foliq-studio-opened"')) {
+        state.pendingLinked = !!next?.text.startsWith(
+          '{"format":"foliq-studio-opened"',
+        );
+        if (next && state.pendingLinked) {
           const { project, photos } = JSON.parse(next.text);
           for (const a of project.assets)
             if (a.version in photos)
@@ -190,6 +198,7 @@ test.beforeEach(async ({ page }) => {
           id: data.id,
           name: state.pending,
           revision: data.revision,
+          linked: state.pendingLinked,
         };
         state.pending = null;
         return done(state.file);
@@ -216,16 +225,19 @@ test.beforeEach(async ({ page }) => {
       if (saved.id !== id || saved.revision !== revision)
         throw "the headers do not describe the data";
       if (state.error) throw state.error;
+      if (mode === "auto" && state.autoError) throw state.autoError;
       let name: string | null | false =
         mode === "convert"
           ? state.target
-          : state.file?.id === id && mode === "save" && state.file.name;
+          : state.file?.id === id && mode !== "saveAs" && state.file.name;
+      if (mode === "auto" && !(name && state.file!.linked))
+        return done({ status: "cancelled" });
       if (!name) {
         state.asked.push(header("x-file-name"));
         name = state.dialogs.shift() ?? false;
         if (!name) return done({ status: "cancelled" });
       }
-      state.file = { id, name, revision };
+      state.file = { id, name, revision, linked: format === "linked" };
       state.saves.push({ mode, revision, name, format });
       return done({ status: "saved", name, revision });
     };
@@ -251,10 +263,10 @@ test("Cmd+S asks once, then saves to the same file, even after a restart", async
   await expect(status(page)).toHaveText("Saved");
   await expect(status(page)).toHaveAttribute("title", "Saved to Wedding.foliq");
   await rename(page, "First look");
-  await expect(status(page)).toHaveText("Unsaved changes");
-  // Autosave to the recovery copy must not look like a saved project.
+  await expect(status(page)).toHaveText("Saving…");
+  // The recovery copy alone must not look like a saved project.
   await page.waitForTimeout(900);
-  await expect(status(page)).toHaveText("Unsaved changes");
+  await expect(status(page)).toHaveText("Saving…");
   // The shortcut also works while the cursor is in a field.
   await page.getByLabel("Spread name").press("ControlOrMeta+s");
   await expect(status(page)).toHaveText("Saved");
@@ -286,7 +298,6 @@ test("cancelling never claims a save, and Save As changes the file", async ({
   await page.locator(".canvas-stage").focus();
   await page.keyboard.press("ControlOrMeta+Shift+s");
   await expect.poll(async () => (await native(page)).asked.length).toBe(3);
-  await expect(status(page)).toHaveText("Unsaved changes");
   expect((await native(page)).file!.name).toBe("One.foliq");
   await menu(page, "Save as…");
   await expect(status(page)).toHaveAttribute("title", "Saved to Two.foliq");
@@ -315,6 +326,7 @@ const dialog = (page: Page) =>
   page.getByRole("dialog", { name: /^Save changes to/ });
 const answer = (page: Page, name: string) =>
   dialog(page).getByRole("button", { name, exact: true }).click();
+const moved = { code: "missing", message: "The project file was moved." };
 const portable = (id: string, name: string, revision = 4) =>
   JSON.stringify({
     format: "foliq-studio-portable",
@@ -365,6 +377,7 @@ test("unsaved work asks first: Cancel keeps it, Save writes it, Don't save skips
   page,
 }) => {
   await save(page, "Wedding.foliq");
+  await setNative(page, { autoError: moved });
   await rename(page, "Edited");
   const other = { name: "Other.foliq", text: portable("other", "Other album") };
   await setNative(page, { opens: [other] });
@@ -374,6 +387,7 @@ test("unsaved work asks first: Cancel keeps it, Save writes it, Don't save skips
   await answer(page, "Cancel");
   await expect(dialog(page)).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+o");
+  await expect(dialog(page)).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await expect(page.getByLabel("Spread name")).toHaveValue("Edited");
@@ -491,7 +505,7 @@ test("a copy with the same ID never saves over the first file", async ({
   await expect(title(page, "The copy")).toBeVisible();
   const state = await native(page);
   expect(state.released).toBe(1);
-  expect(state.file).toEqual({ id, name: "Copy.foliq", revision: 1 });
+  expect(state.file).toMatchObject({ id, name: "Copy.foliq", revision: 1 });
 });
 
 test("a recovery write failure keeps the current project open", async ({
@@ -530,6 +544,7 @@ test("a new project asks about unsaved work and never inherits the file", async 
   page,
 }) => {
   await save(page, "Wedding.foliq");
+  await setNative(page, { autoError: moved });
   await rename(page, "Edited");
   await page.locator(".canvas-stage").focus();
   await page.keyboard.press("ControlOrMeta+n");
@@ -594,6 +609,7 @@ test("quitting with unsaved work asks: Cancel stays, Save writes the file and qu
   page,
 }) => {
   await save(page, "Wedding.foliq");
+  await setNative(page, { autoError: moved });
   await rename(page, "Edited");
   await expect.poll(() => unsaved(page)).toBe(true);
   expect(await requestClose(page)).toBe(true);
@@ -605,6 +621,7 @@ test("quitting with unsaved work asks: Cancel stays, Save writes the file and qu
   expect(await quits(page)).toBe(0);
 
   await requestClose(page);
+  await expect(dialog(page)).toBeVisible();
   await setNative(page, {
     error: { code: "failed", message: "The disk is full." },
   });
@@ -622,6 +639,7 @@ test("quitting without saving keeps the very latest edit for the next launch", a
   page,
 }) => {
   await save(page, "Wedding.foliq");
+  await setNative(page, { autoError: moved });
   await rename(page, "Edited just before quitting");
   await expect.poll(() => unsaved(page)).toBe(true);
   await requestClose(page);
@@ -633,7 +651,7 @@ test("quitting without saving keeps the very latest edit for the next launch", a
   await expect(page.getByLabel("Spread name")).toHaveValue(
     "Edited just before quitting",
   );
-  await expect(status(page)).toHaveText("Unsaved changes");
+  await expect(status(page)).toHaveText("Save failed");
 });
 
 test("quitting warns when the recovery copy cannot be written either", async ({
@@ -770,7 +788,10 @@ test("refreshing a changed photo uses the file in its place and keeps the crop",
   await row.getByRole("button", { name: "Refresh" }).click();
   await expect(page.locator(".toast")).toContainText("existing crops");
   await expect(row).toContainText("Original available");
-  await expect(status(page)).toHaveText("Unsaved changes");
+  await expect(status(page)).toHaveText("Saved");
+  expect((await native(page)).saves).toMatchObject([
+    { mode: "auto", name: "Album.foliq" },
+  ]);
   await expect
     .poll(async () => (await stored(page)).assets[0].version)
     .not.toBe("photo-1-v1");
@@ -866,11 +887,10 @@ test("an old project becomes a linked one in a new file", async ({ page }) => {
   ]);
   // The same photos, so earlier edits can still be undone and saved.
   await page.keyboard.press("ControlOrMeta+z");
-  await expect(status(page)).toHaveText("Unsaved changes");
-  await page.keyboard.press("ControlOrMeta+s");
+  await expect.poll(async () => (await native(page)).saves.length).toBe(2);
   await expect(status(page)).toHaveText("Saved");
   expect((await native(page)).saves[1]).toMatchObject({
-    mode: "save",
+    mode: "auto",
     format: "linked",
     name: "Wedding.foliq",
   });
@@ -917,4 +937,103 @@ test("a cancelled, failed or stopped conversion leaves the project alone", async
     page.getByRole("button", { name: "Cancel", exact: true }),
   ).toBeVisible();
   await unchanged();
+});
+
+const saves = async (page: Page) => (await native(page)).saves;
+
+test("later edits reach the project file on their own", async ({ page }) => {
+  await rename(page, "Before the first save");
+  await page.waitForTimeout(2600);
+  expect(await native(page)).toMatchObject({ saves: [], asked: [] });
+  await expect(status(page)).toHaveText("Not saved yet");
+
+  await save(page, "Wedding.foliq");
+  await page.waitForTimeout(2600);
+  expect(await saves(page)).toHaveLength(1);
+  for (const name of ["One", "One two", "One two three"]) {
+    await rename(page, name);
+    await page.waitForTimeout(300);
+  }
+  await expect(status(page)).toHaveText("Saving…");
+  await expect(status(page)).toHaveText("Saved");
+  // One write after the pause, with the last edit, and no message in the way.
+  const { file, saves: written, asked } = await native(page);
+  expect(written.map((item) => item.mode)).toEqual(["save", "auto"]);
+  expect(file!.revision).toBe((await stored(page)).revision);
+  expect(asked).toHaveLength(1);
+  await expect(page.getByLabel("Spread name")).toBeFocused();
+});
+
+test("a project that contains its photos is saved only when asked", async ({
+  page,
+}) => {
+  const old = { name: "Empty.foliq", text: portable("old", "Empty album") };
+  await setNative(page, { opens: [old] });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect(title(page, "Empty album")).toBeVisible();
+  await menu(page, "Album settings");
+  await page.getByLabel("Album name", { exact: true }).fill("Renamed");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await page.waitForTimeout(2600);
+  await expect(status(page)).toHaveText("Unsaved changes");
+  expect(await saves(page)).toHaveLength(0);
+});
+
+test("a failed autosave says so once, then recovers with the next edit", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await setNative(page, { autoError: moved });
+  await rename(page, "First");
+  await expect(page.locator(".toast")).toContainText("was moved");
+  await expect(status(page)).toHaveText("Save failed");
+  await page.locator(".toast").getByRole("button").click();
+  await rename(page, "Second");
+  await page.waitForTimeout(2600);
+  await expect(page.locator(".toast")).toBeHidden();
+  await expect(status(page)).toHaveText("Save failed");
+  await setNative(page, { autoError: null });
+  await rename(page, "Third");
+  await expect(status(page)).toHaveText("Saved");
+  expect(await saves(page)).toHaveLength(2);
+});
+
+test("quitting or switching saves the last edit instead of asking", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await rename(page, "Just before quitting");
+  await expect.poll(() => unsaved(page)).toBe(true);
+  expect(await requestClose(page)).toBe(true);
+  await expect.poll(() => quits(page)).toBe(1);
+  expect(await saves(page)).toHaveLength(2);
+  await expect(dialog(page)).toHaveCount(0);
+
+  await rename(page, "Just before opening");
+  await setNative(page, {
+    opens: [{ name: "Other.foliq", text: portable("other", "Other album") }],
+  });
+  await page.keyboard.press("ControlOrMeta+o");
+  await expect(title(page, "Other album")).toBeVisible();
+  expect((await saves(page)).map((item) => item.name)).toEqual(
+    Array(3).fill("Wedding.foliq"),
+  );
+  expect((await native(page)).file!.name).toBe("Other.foliq");
+});
+
+test("work recovered after a crash reaches the project file", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await rename(page, "Before the crash");
+  await expect
+    .poll(async () => JSON.stringify(await stored(page)))
+    .toContain("Before the crash");
+  await page.reload();
+  await expect(status(page)).toHaveText("Saved");
+  expect((await saves(page)).map((item) => item.mode)).toEqual([
+    "save",
+    "auto",
+  ]);
 });

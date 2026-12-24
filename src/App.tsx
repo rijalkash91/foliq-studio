@@ -90,7 +90,7 @@ import {
   releaseProject,
   saveProject,
 } from "./project.ts";
-import type { SaveMode } from "./project.ts";
+import type { SaveMode, ProjectFile } from "./project.ts";
 import {
   checkPhotos,
   choosePhotos,
@@ -489,15 +489,15 @@ export default function App() {
     [preview, setPreview] = useState(false),
     [guides, setGuides] = useState(true),
     [modal, setModal] = useState<Modal>(null);
-  const [savedFile, setSavedFile] = useState<{
-      id: string;
-      name: string;
-      revision: number;
-    } | null>(null),
+  const [savedFile, setSavedFile] = useState<
+      (ProjectFile & { id: string }) | null
+    >(null),
     [failedId, setFailedId] = useState(""),
     [fileSaving, setFileSaving] = useState(false),
     savingFile = useRef(false),
     stopConverting = useRef(false),
+    autosaving = useRef<Promise<boolean>>(Promise.resolve(true)),
+    lastFailure = useRef(""),
     [switchTo, setSwitchTo] = useState<"new" | "open" | "quit">("open"),
     [recovered, setRecovered] = useState(true),
     [guarding, setGuarding] = useState(false),
@@ -626,6 +626,8 @@ export default function App() {
   );
   const notify = (message: string) => setToast(message);
   const file = savedFile?.id === project.id ? savedFile : null;
+  // Older projects contain their photos, and every save writes all of them.
+  const autosaves = desktop && !!file?.linked && isLinked(project, photos);
   // On desktop only the project file counts as saved, not the recovery copy.
   const [status, statusDetail] = !desktop
     ? [saveState, `${saveState} · Offline ready`]
@@ -643,15 +645,17 @@ export default function App() {
                 "Recovery failed",
                 "The recovery copy could not be written. Press ⌘S to save the project to a file.",
               ]
-            : file
-              ? [
-                  "Unsaved changes",
-                  `Changed since the last save to ${file.name}. Press ⌘S to save.`,
-                ]
-              : [
-                  "Not saved yet",
-                  "This project has no file yet. Press ⌘S to choose one.",
-                ];
+            : autosaves
+              ? ["Saving…", `Changes are saved to ${file.name} automatically`]
+              : file
+                ? [
+                    "Unsaved changes",
+                    `Changed since the last save to ${file.name}. Press ⌘S to save.`,
+                  ]
+                : [
+                    "Not saved yet",
+                    "This project has no file yet. Press ⌘S to choose one.",
+                  ];
   function updatePhotos(next: LinkedPhotos) {
     latestPhotos.current = next;
     setPhotos(next);
@@ -786,6 +790,14 @@ export default function App() {
     saveTimer.current = timer;
     return () => clearTimeout(timer);
   }, [snapshot, ready]);
+  // The project file follows the recovery copy, after a pause in the work. A
+  // failed save is tried again with the next edit.
+  useEffect(() => {
+    if (!ready || !autosaves || file.revision === project.revision) return;
+    if (busy || modal === "unsaved") return;
+    const timer = setTimeout(() => void autosave(), 2000);
+    return () => clearTimeout(timer);
+  }, [snapshot, photos, savedFile, ready, busy, modal]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(""), 5500);
@@ -860,7 +872,7 @@ export default function App() {
         e.preventDefault();
         if (modal || busy || e.repeat) return;
         if (command === "s") void saveToFile(e.shiftKey ? "saveAs" : "save");
-        else requestSwitch(command === "n" ? "new" : "open");
+        else void requestSwitch(command === "n" ? "new" : "open");
         return;
       }
       if (
@@ -1073,12 +1085,21 @@ export default function App() {
     }
   }
   // Desktop: unsaved work is settled first, then the file is chosen and checked.
-  function requestSwitch(to: "new" | "open") {
+  async function requestSwitch(to: "new" | "open") {
     const { project, past, future } = latest.current;
     const untouched = !project.assets.length && !past.length && !future.length;
     if (file?.revision === project.revision || untouched) {
       continueSwitch(to);
       return;
+    }
+    if (autosaves) {
+      setBusy("Saving project…");
+      const saved = await autosave();
+      setBusy("");
+      if (saved) {
+        continueSwitch(to);
+        return;
+      }
     }
     setSwitchTo(to);
     setModal("unsaved");
@@ -1095,8 +1116,9 @@ export default function App() {
       () => true,
       () => false,
     );
+    const saved = !unsaved || (autosaves && (await autosave()));
     closing.current = false;
-    if (!unsaved && (safe || file)) {
+    if (saved && (safe || file)) {
       continueSwitch("quit");
       return;
     }
@@ -1151,6 +1173,7 @@ export default function App() {
     setOpening(true);
     const { id, revision } = parsed.project;
     try {
+      await autosaving.current;
       const next = { project: parsed.project, past: [], future: [] };
       // Copies of one album share an ID. If this is interrupted, the opened copy
       // must not be able to save over the current file.
@@ -1196,13 +1219,57 @@ export default function App() {
       setOpening(false);
     }
   }
+  /**
+   * Writes a linked project to its own file without interrupting the work.
+   * Resolves to true only when the current project is on disk.
+   */
+  function autosave(): Promise<boolean> {
+    const job = autosaving.current.then(async () => {
+      const current = latest.current;
+      const { id, revision } = current.project;
+      if (
+        savingFile.current ||
+        !isLinked(current.project, latestPhotos.current)
+      )
+        return false;
+      setFileSaving(true);
+      try {
+        // Keep the recovery copy at least as new as the file.
+        clearTimeout(saveTimer.current);
+        await persist(current).catch(() => {});
+        const result = await saveProject(
+          current.project,
+          new Blob([JSON.stringify(current.project)]),
+          "auto",
+          "linked",
+        );
+        if (result.status === "cancelled") return false;
+        setSavedFile({ id, name: result.name, revision, linked: true });
+        setFailedId("");
+        lastFailure.current = "";
+        return latest.current.project.revision === revision;
+      } catch (error) {
+        const message = errorMessage(error);
+        setFailedId(id);
+        // Once is enough; the header keeps showing that saving fails.
+        if (message !== lastFailure.current) notify(message);
+        lastFailure.current = message;
+        return false;
+      } finally {
+        setFileSaving(false);
+      }
+    });
+    autosaving.current = job;
+    return job;
+  }
   /** Resolves to true only when the current project is on disk. */
   async function saveToFile(mode: SaveMode): Promise<boolean> {
     if (savingFile.current) return false;
     savingFile.current = true;
-    setFileSaving(true);
     setBusy("Saving project…");
     try {
+      await autosaving.current;
+      setFileSaving(true);
       // Keep the recovery copy at least as new as the file.
       clearTimeout(saveTimer.current);
       await persist(latest.current).catch(() => {});
@@ -1221,8 +1288,10 @@ export default function App() {
         id: current.id,
         name: result.name,
         revision: result.revision,
+        linked,
       });
       setFailedId("");
+      lastFailure.current = "";
       notify(`Saved to ${result.name}.`);
       return latest.current.project.revision === result.revision;
     } catch (error) {
@@ -1263,6 +1332,7 @@ export default function App() {
         id: snapshot.project.id,
         name: file.name,
         revision: file.revision,
+        linked: true,
       });
       setFailedId("");
       setModal(null);
@@ -1944,7 +2014,7 @@ export default function App() {
                   role="menuitem"
                   title={desktop ? "New project · ⌘N" : undefined}
                   onClick={() =>
-                    desktop ? requestSwitch("new") : openForm("new")
+                    desktop ? void requestSwitch("new") : openForm("new")
                   }
                   disabled={desktop && !!busy}
                 >
@@ -1956,7 +2026,7 @@ export default function App() {
                   title={desktop ? "Open project · ⌘O" : undefined}
                   onClick={() =>
                     desktop
-                      ? requestSwitch("open")
+                      ? void requestSwitch("open")
                       : portableInput.current?.click()
                   }
                   disabled={!!busy}

@@ -6,7 +6,7 @@ Updated: 23 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. From V0.3.3, only the close and quit protection below is done. Autosave to the project file is now possible for linked projects, but not implemented. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -42,6 +42,17 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - The recovery copy is written before asking. Quit without saving therefore keeps the work on this Mac for the next launch; if that write fails, the dialog says the changes will be lost.
 - `src/close.ts` reports unsaved work with `set_unsaved`. `src-tauri/src/close.rs` holds a close request back only while that is true, so a webview that failed to start cannot trap the user.
 - Tauri has no event for ⌘Q, the Dock or logging out. `close::macos::install` adds `applicationShouldTerminate:` to the app delegate through `objc2`, which Tauri already used. Check this again when Tauri or tao is upgraded.
+
+## V0.3.3 Autosave to the project file
+
+- A linked project that has a file is written to it 2 seconds after the last edit, without a dialog or a message. The header shows Saving… until the file is current. The first save still asks where.
+- Projects that contain their originals are never autosaved, because every save rewrites all photographs. `project_file` and `adopt_project` return `linked` for this; do not decide it from the design alone, since an older project without photographs looks linked.
+- `save_project` mode `auto` never opens a dialog and is `cancelled` when there is no suitable file. It has the same protection as Save: an older revision, a file changed elsewhere and a missing file are refused.
+- A failed autosave shows its message once and **Save failed** in the header, and is tried again with the next edit.
+- Quit, New and Open write the last edit first and ask only if that fails.
+- After a crash the recovery copy can be newer than the file; the file then catches up shortly after launch.
+- `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
+- `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
 
 ## V0.3.2 Linked originals (complete)
 
@@ -82,7 +93,7 @@ How d works:
 
 ## Known limits
 
-- Manual save only. Portable projects and backups have a 500 MB limit.
+- Portable projects are saved only with ⌘S. Portable projects and backups have a 500 MB limit.
 - Originals are shown at full size without proxies. Opening an album whose photographs have new dates reads every one of them once.
 - Force Quit, a crash or a power cut cannot ask; the recovery copy is at most about 600 ms behind.
-- Not tested natively: disk full, external drive removal, large albums.
+- Not tested in the app: external drive removal, large albums. Disk full is tested in Rust on a small disk image.

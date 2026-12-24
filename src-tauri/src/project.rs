@@ -7,6 +7,7 @@ use crate::{
 use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -43,12 +44,18 @@ struct Destination {
     /// never overwritten with the other format.
     #[serde(default)]
     linked: bool,
+    /// Checksums of what Foliq wrote to a linked file. While a write is under
+    /// way it also has the new contents, so that a crash right after the write
+    /// does not look like a change made elsewhere.
+    #[serde(default)]
+    written: Vec<String>,
 }
 struct OpenedFile {
     target: PathBuf,
     stamp: Stamp,
     /// The photographs of a linked project. None for a portable one.
     links: Option<Vec<(String, Link)>>,
+    written: Vec<String>,
 }
 /// A linked project as the webview receives it, without any path.
 #[derive(Serialize)]
@@ -66,6 +73,8 @@ const SIZE_LIMIT: u64 = 500 * 1024 * 1024;
 enum Mode {
     Save,
     SaveAs,
+    /// Like `Save`, but does nothing rather than ask for a file.
+    Auto,
 }
 
 struct Document<'a> {
@@ -109,6 +118,8 @@ pub enum Outcome {
 pub struct SavedFile {
     name: String,
     revision: u64,
+    /// Whether the file links to its photographs, so that it can be autosaved.
+    linked: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -130,7 +141,8 @@ impl SaveError {
 
 /// Saves the project to its own file. Asks for a destination on the first save
 /// and for `saveAs`; later saves write to the same file without a dialog.
-/// `convert` uses the destination from `begin_conversion`.
+/// `auto` never opens a dialog, and `convert` uses the destination from
+/// `begin_conversion`.
 #[tauri::command]
 pub async fn save_project(
     window: WebviewWindow,
@@ -155,6 +167,7 @@ pub async fn save_project(
     let mode = match header("x-save-mode").as_deref() {
         Some("save") => Mode::Save,
         Some("saveAs") => Mode::SaveAs,
+        Some("auto") => Mode::Auto,
         Some("convert") => {
             let target = conversion.target().ok_or_else(invalid)?;
             let document = Document {
@@ -261,6 +274,7 @@ impl ProjectSession {
             .map(|current| SavedFile {
                 name: file_name(&current.target),
                 revision: current.revision,
+                linked: current.linked,
             })
     }
 
@@ -287,8 +301,8 @@ impl ProjectSession {
             ));
         }
         let data = fs::read(&target).map_err(unreadable)?;
-        let (data, links) = match linked::kind(&data) {
-            Kind::Portable => (data, None),
+        let (data, links, written) = match linked::kind(&data) {
+            Kind::Portable => (data, None, Vec::new()),
             _ => {
                 let found = linked::decode(&data, &target).map_err(|error| match error {
                     FormatError::Newer => SaveError::new(
@@ -305,15 +319,17 @@ impl ProjectSession {
                     project: found.project,
                     photos: found.photos,
                 };
+                let written = vec![checksum(&data)];
                 let data = serde_json::to_vec(&view)
                     .map_err(|error| SaveError::new("failed", error.to_string()))?;
-                (data, Some(found.links))
+                (data, Some(found.links), written)
             }
         };
         *opened = Some(OpenedFile {
             target,
             stamp,
             links,
+            written,
         });
         Ok(data)
     }
@@ -328,6 +344,7 @@ impl ProjectSession {
             target,
             stamp,
             links,
+            written,
         } = opened?;
         let destination = Destination {
             project_id,
@@ -335,6 +352,7 @@ impl ProjectSession {
             revision,
             stamp: Some(stamp),
             linked: links.is_some(),
+            written,
         };
         photos.replace(links.unwrap_or_default());
         let mut current = self.lock();
@@ -344,6 +362,7 @@ impl ProjectSession {
         let file = SavedFile {
             name: file_name(&destination.target),
             revision,
+            linked: destination.linked,
         };
         *current = Some(destination);
         Some(file)
@@ -379,13 +398,23 @@ impl ProjectSession {
         document: &Document,
         target: PathBuf,
     ) -> Result<Outcome, SaveError> {
-        write_atomic(&target, &document.contents(&target)?).map_err(|error| SaveError::io(&error))?;
+        let contents = document.contents(&target)?;
+        let linked = document.photos.is_some();
+        let written = if linked { vec![checksum(&contents)] } else { Vec::new() };
+        if let Some(current) = current.as_ref().filter(|c| linked && c.target == target) {
+            let mut ahead = current.clone();
+            ahead.written.extend_from_slice(&written);
+            // Without this only the crash protection is missing.
+            let _ = self.remember(&ahead);
+        }
+        write_atomic(&target, &contents).map_err(|error| SaveError::io(&error))?;
         let destination = Destination {
             project_id: document.project_id.into(),
             stamp: stamp(&target).ok(),
             target,
             revision: document.revision,
-            linked: document.photos.is_some(),
+            linked,
+            written,
         };
         // The project itself is saved, so a failure here is not a failed save:
         // the next launch simply asks for the file again.
@@ -408,7 +437,7 @@ impl ProjectSession {
         mode: Mode,
         choose: impl FnOnce() -> Result<Option<PathBuf>, SaveError>,
     ) -> Result<Outcome, SaveError> {
-        if mode == Mode::Save {
+        if mode != Mode::SaveAs {
             let mut session = self.lock();
             let known = session
                 .as_ref()
@@ -419,6 +448,9 @@ impl ProjectSession {
                 check_revision(&current, document)?;
                 check_unchanged(&current)?;
                 return self.write(&mut session, document, current.target);
+            }
+            if mode == Mode::Auto {
+                return Ok(Outcome::Cancelled);
             }
         }
         let Some(target) = choose()? else {
@@ -476,6 +508,15 @@ pub(crate) fn check_format(target: &Path, linked: bool) -> Result<(), SaveError>
 fn check_unchanged(current: &Destination) -> Result<(), SaveError> {
     match stamp(&current.target) {
         Ok(found) if Some(found) == current.stamp => Ok(()),
+        // Same contents with another date, for example after a cloud sync.
+        Ok(found)
+            if found.0 <= SIZE_LIMIT
+                && !current.written.is_empty()
+                && fs::read(&current.target)
+                    .is_ok_and(|data| current.written.contains(&checksum(&data))) =>
+        {
+            Ok(())
+        }
         Ok(_) => Err(SaveError::new(
             "changed",
             "The project file was changed outside Foliq. Use Save As to keep both versions.",
@@ -486,6 +527,10 @@ fn check_unchanged(current: &Destination) -> Result<(), SaveError> {
         )),
         Err(error) => Err(SaveError::io(&error)),
     }
+}
+
+fn checksum(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 fn stamp(path: &Path) -> io::Result<Stamp> {
@@ -507,6 +552,7 @@ pub(crate) fn safe_name(name: &str) -> String {
 mod tests {
     use super::*;
     use crate::save::tests::{folder, names};
+    use std::fs::File;
 
     fn document<'a>(project_id: &'a str, revision: u64, data: &'a [u8]) -> Document<'a> {
         Document {
@@ -726,7 +772,8 @@ mod tests {
             session.file("a"),
             Some(SavedFile {
                 name: "Album.foliq".into(),
-                revision: 2
+                revision: 2,
+                linked: false
             })
         );
         assert_eq!(session.file("b"), None);
@@ -913,6 +960,132 @@ mod tests {
         fs::remove_dir_all(folder).unwrap();
     }
 
+    fn linked<'a>(revision: u64, data: &'a [u8], photos: &'a Photos) -> Document<'a> {
+        Document {
+            project_id: "a",
+            revision,
+            data,
+            photos: Some(photos),
+        }
+    }
+    const DESIGN: &[u8] = br#"{"assets":[]}"#;
+
+    #[test]
+    fn autosave_writes_only_to_the_known_file_and_never_asks() {
+        let folder = folder("project-auto");
+        let target = folder.join("Album.foliq");
+        let photos = Photos::default();
+        let session = ProjectSession::default();
+        let auto = |revision| {
+            session.save(&linked(revision, DESIGN, &photos), Mode::Auto, no_dialog)
+        };
+        assert_eq!(auto(2), Ok(Outcome::Cancelled));
+        assert!(names(&folder).is_empty());
+        session
+            .save(&linked(2, DESIGN, &photos), Mode::Save, || Ok(Some(target.clone())))
+            .unwrap();
+        assert!(matches!(auto(3), Ok(Outcome::Saved { revision: 3, .. })));
+        assert_eq!(code(auto(2)), "stale");
+
+        // Another date alone is not a change, other contents are.
+        let data = fs::read(&target).unwrap();
+        let touch = |data: &[u8]| {
+            fs::write(&target, data).unwrap();
+            let later = SystemTime::now() + std::time::Duration::from_secs(60);
+            File::options().write(true).open(&target).unwrap().set_modified(later).unwrap();
+        };
+        touch(&data);
+        assert!(auto(4).is_ok());
+        let edited = [data.as_slice(), b" "].concat();
+        touch(&edited);
+        assert_eq!(code(auto(5)), "changed");
+        assert_eq!(fs::read(&target).unwrap(), edited);
+        fs::remove_file(&target).unwrap();
+        assert_eq!(code(auto(5)), "missing");
+        assert!(names(&folder).is_empty());
+        session.release().unwrap();
+        assert_eq!(auto(6), Ok(Outcome::Cancelled));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Not a test of its own: `a_killed_app_...` runs it and kills it.
+    #[test]
+    #[ignore]
+    fn save_until_killed() {
+        let Some(folder) = std::env::var_os("FOLIQ_KILL_TEST").map(PathBuf::from) else {
+            return;
+        };
+        let photos = Photos::default();
+        let session = ProjectSession::open(folder.join("session.json"));
+        let first = session.file("a").map_or(1, |file| file.revision);
+        for revision in first.. {
+            let design = format!(r#"{{"assets":[],"n":{revision},"x":"{}"}}"#, "x".repeat(300_000));
+            let document = linked(revision, design.as_bytes(), &photos);
+            session
+                .save(&document, Mode::Save, || Ok(Some(folder.join("Album.foliq"))))
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_killed_app_leaves_a_whole_file_and_can_go_on_saving() {
+        let folder = folder("project-killed");
+        let target = folder.join("Album.foliq");
+        let photos = Photos::default();
+        for round in 0..12 {
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "project::tests::save_until_killed", "--ignored"])
+                .env("FOLIQ_KILL_TEST", &folder)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            let started = std::time::Instant::now();
+            while !(target.exists() && folder.join("session.json").exists()) {
+                assert!(started.elapsed().as_secs() < 20, "nothing was saved");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(60 + round * 7));
+            child.kill().unwrap();
+            // Killed, not ended by a refused save.
+            assert_eq!(child.wait().unwrap().code(), None);
+
+            let data = fs::read(&target).unwrap();
+            assert!(linked::decode(&data, &target).is_ok());
+            let session = ProjectSession::open(folder.join("session.json"));
+            let revision = session.file("a").unwrap().revision + 1;
+            let result = session.save(&linked(revision, DESIGN, &photos), Mode::Auto, no_dialog);
+            assert!(matches!(result, Ok(Outcome::Saved { .. })), "{result:?}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Needs a small disk: `FOLIQ_SMALL_DISK=/Volumes/... cargo test -- --ignored full_disk`.
+    #[test]
+    #[ignore]
+    fn a_full_disk_keeps_the_last_saved_file() {
+        let folder = PathBuf::from(std::env::var_os("FOLIQ_SMALL_DISK").unwrap());
+        let target = folder.join("Album.foliq");
+        let photos = Photos::default();
+        let session = ProjectSession::default();
+        session
+            .save(&linked(1, DESIGN, &photos), Mode::Save, || Ok(Some(target.clone())))
+            .unwrap();
+        let before = fs::read(&target).unwrap();
+        let filler = folder.join("filler");
+        let mut file = File::create(&filler).unwrap();
+        while io::Write::write_all(&mut file, &[1; 4096]).and_then(|()| file.sync_all()).is_ok() {}
+        let large = format!(r#"{{"assets":[],"x":"{}"}}"#, "x".repeat(2_000_000));
+        let auto = || session.save(&linked(2, large.as_bytes(), &photos), Mode::Auto, no_dialog);
+        let error = auto().unwrap_err();
+        assert!(error.message.contains("disk is full"), "{error:?}");
+        assert_eq!(fs::read(&target).unwrap(), before);
+        assert!(!names(&folder).iter().any(|name| name.ends_with(".part")));
+        drop(file);
+        fs::remove_file(filler).unwrap();
+        assert!(auto().is_ok());
+    }
+
     #[test]
     fn suggested_names_stay_visible_and_inside_the_folder() {
         assert_eq!(safe_name("Aisyah & Amir – é.foliq"), "Aisyah & Amir – é.foliq");
@@ -930,6 +1103,11 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&SaveError::new("stale", "m")).unwrap(),
             r#"{"code":"stale","message":"m"}"#
+        );
+        let file = SavedFile { name: "A.foliq".into(), revision: 2, linked: true };
+        assert_eq!(
+            serde_json::to_string(&file).unwrap(),
+            r#"{"name":"A.foliq","revision":2,"linked":true}"#
         );
     }
 }
