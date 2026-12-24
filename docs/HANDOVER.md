@@ -64,6 +64,8 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 ## DEV-007 Keep manual choices
 
+Confirmed by the owner in the Mac app on 24 December 2026 (build `514cd99`).
+
 - `Frame.pinned` (optional, only `true`) marks a photo that was placed by hand: both photos of a swap, and a library photo dropped on a frame, with or without Control. It is part of the project file. The schema version stays 1: older builds accept and keep the field, and ignore it.
 - With **Best fit**, a pinned photo keeps its place in the reading order in every layout; the others may still change places around it. The frames of the **Photo ratio** layouts take the shape of the photo in that place, so an upright photo that was put in a wide frame is no longer cropped in them. **Keep order** moves nothing anyway.
 - Nothing shows which photos are pinned: the owner found a pin and a checkbox too much on the screen. Clicking **Best fit**, also when it is on already, lets the photos of the open spread move again. This moves nothing by itself, only the next layout does.
