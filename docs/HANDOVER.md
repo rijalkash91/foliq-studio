@@ -8,6 +8,32 @@ Updated: 24 December 2026
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
 - V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, and Auto design uses it. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
+- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; next is BETA-001, when the owner says so.
+
+## BETA-000 Baseline before the closed beta
+
+The beta brief V2.3 (24 December 2026) puts the release first: BETA-000 to BETA-006, one task at a time. V2.2 stays the full specification. Checked at `970ac9a` on an Apple M2 with 8 GB and macOS 26.6.2, with a clean checkout equal to its remote branch.
+
+| Check                                   | Result                                                  |
+| --------------------------------------- | ------------------------------------------------------- |
+| Unit tests                              | 81 of 81                                                |
+| Rust tests, with 12 kills during a save | 46 of 46                                                |
+| Full disk, on a 20 MB disk image        | 1 of 1, run by hand                                     |
+| Browser tests (Chrome)                  | 119 of 119                                              |
+| Format check and web build              | Pass                                                    |
+| Native release build, Apple Silicon     | Pass                                                    |
+| W2 in the Mac app                       | Checked with the pointer on 24 December                 |
+| W3, W4 and W5 in the Mac app            | **Not run:** the screen was locked. Owner test pending. |
+
+No failing test was found. What still stands between this and a beta:
+
+1. **Check before export (BETA-001).** Errors anywhere in the album also stop the export of one spread, low resolution needs no confirmation, and a photo that changes while the export runs is not noticed.
+2. **No print export (BETA-002).** Only watermarked proofs. They stop at 40 megapixels, less than a 15 × 15 inch album needs for a spread at 300 PPI, carry no resolution in the JPEG, and a whole album is kept in memory until the ZIP is written. Colour profiles are neither read nor written.
+3. **Large albums (BETA-003).** Not measured. Originals are shown at full size.
+4. **Offline and drive tests in the app (BETA-004).** An external drive, permissions and a whole offline session are not done.
+5. **Installer (BETA-005).** Bundling is off, the version is 0.1.0, the signature is ad hoc and this Mac has no signing identity. Notarization needs an Apple Developer membership. The app states macOS 10.13 as its minimum, which nobody tested and Apple Silicon does not run.
+
+Not blocking: Add spread goes after the closing page; saved templates live only in the browser storage of the app.
 
 ## Desktop navigation refinement
 
