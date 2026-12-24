@@ -533,3 +533,84 @@ test("Select All follows the Unused filter and leaves the canvas, dialogs and ot
   await workspace(page, "essentials");
   await expect(chosen(page)).toHaveCount(1);
 });
+
+const frames = (page: Page) => page.locator(".canvas-stage .photo-frame");
+test("Delete and Backspace take only the selected photo off the spread, with exact undo", async ({
+  page,
+}) => {
+  // The same photo is also used on another spread, and has its own crop here.
+  await frames(page).first().click();
+  await page.getByLabel("Crop zoom").fill("2");
+  await saved(page);
+  const before = (await snapshot(page)).project;
+  const count = before.spreads[1].frames.length;
+  for (const [mode, key] of [
+    ["essentials", "Delete"],
+    ["studio", "Backspace"],
+    ["focus", "Delete"],
+  ]) {
+    await workspace(page, mode);
+    await frames(page).first().click();
+    await page.keyboard.press(key);
+    await expect(frames(page)).toHaveCount(count - 1);
+    // Nothing is selected any more, so a second press does nothing.
+    await page.keyboard.press(key);
+    await saved(page);
+    const after = (await snapshot(page)).project;
+    expect(after.assets).toEqual(before.assets);
+    expect(after.spreads[1].frames).toEqual(before.spreads[1].frames.slice(1));
+    expect(after.spreads.filter((_: any, i: number) => i !== 1)).toEqual(
+      before.spreads.filter((_: any, i: number) => i !== 1),
+    );
+    await page.keyboard.press("ControlOrMeta+z");
+    await expect(frames(page)).toHaveCount(count);
+    await saved(page);
+    expect((await snapshot(page)).project.spreads).toEqual(before.spreads);
+  }
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(frames(page)).toHaveCount(count - 1);
+  await saved(page);
+  await page.reload();
+  await expect(frames(page)).toHaveCount(count - 1);
+});
+
+test("Delete does nothing without a selected photo, or in the library, fields, dialogs, preview and locked spreads", async ({
+  page,
+}) => {
+  const count = await frames(page).count();
+  const { project: before } = await snapshot(page);
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("Delete");
+
+  await frames(page).first().click();
+  await tiles(page).first().click();
+  await page.keyboard.press("Delete");
+  const search = page.getByLabel("Search photos").filter({ visible: true });
+  await search.fill("ab");
+  await search.press("Backspace");
+  await expect(search).toHaveValue("a");
+  await search.fill("");
+  // Focus moved with the keyboard to a photo that is not the selected one.
+  await frames(page).nth(1).focus();
+  await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Help and storage" }).click();
+  await page.keyboard.press("Delete");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(frames(page)).toHaveCount(count);
+  await page.waitForTimeout(900);
+  expect((await snapshot(page)).project).toEqual(before);
+
+  await workspace(page, "studio");
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: /^Lock spread/ }).click();
+  await saved(page);
+  await page.locator(".canvas-stage").focus();
+  await page.keyboard.press("Delete");
+  await expect(frames(page)).toHaveCount(count);
+});

@@ -6,7 +6,7 @@ Updated: 24 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001 is done. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001 and the first slice of DEV-002 are done. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -53,6 +53,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - After a crash the recovery copy can be newer than the file; the file then catches up shortly after launch.
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
+
+## DEV-002 Delete a placed photo (first slice)
+
+- Delete or Backspace takes the selected photo off the open spread, like **Remove from spread** in the inspector. Both use `removeFrame`. The other photos keep their places, so a gap stays until another layout is chosen.
+- The photo stays in the library, its file is not touched, and other uses of it stay. One undo step restores the exact frame and crop.
+- It works with focus on the canvas or on nothing in particular. It does nothing in the library, fields, dialogs, Preview or locked spreads, with ⌘, Ctrl or Option held, or when keyboard focus is on another photo than the selected one.
+- Not in this slice: removing photos from the library and deleting spreads in Storyboard with the keyboard.
+- Tested with the keys in Chrome only. In the Mac app the shared removal and Undo were checked with the inspector button, not yet with the keys.
+- Found for DEV-003: Escape does nothing while the workspace button has focus, because the picker stops the key even when its menu is closed.
 
 ## DEV-001 Select All in the photo library
 

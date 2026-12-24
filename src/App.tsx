@@ -923,6 +923,18 @@ export default function App() {
         setSelectedAssets(filteredAssets.map((a) => a.id));
         return;
       }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !frame) return;
+        // Only the canvas; a selected frame is not what the other panels show.
+        if (!target.closest(".canvas-stage") && target !== document.body)
+          return;
+        // Keyboard focus can be on another frame than the selected one.
+        const focused = target.closest(".photo-frame");
+        if (focused && !focused.classList.contains("selected")) return;
+        e.preventDefault();
+        removeFrame(frame.id);
+        return;
+      }
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
         e.preventDefault();
         const i = project.spreads.findIndex((s) => s.id === active?.id);
@@ -1413,6 +1425,16 @@ export default function App() {
           layoutOptions.length
       ].spread,
     );
+  }
+  /** Takes one placement off the open spread. The photo stays in the library. */
+  function removeFrame(id: string) {
+    if (!active || active.locked || preview) return;
+    if (!active.frames.some((f) => f.id === id)) return;
+    changeSpread({
+      ...active,
+      frames: active.frames.filter((f) => f.id !== id),
+    });
+    setSelectedFrame("");
   }
   function dropAsset(assetId: string, frameId?: string) {
     if (!active || active.locked || preview) return;
@@ -2519,15 +2541,8 @@ export default function App() {
                       <button
                         className="text-button danger"
                         disabled={active.locked}
-                        onClick={() => {
-                          changeSpread({
-                            ...active,
-                            frames: active.frames.filter(
-                              (f) => f.id !== frame.id,
-                            ),
-                          });
-                          setSelectedFrame("");
-                        }}
+                        title="Remove from this spread · Delete. The photo stays in the library."
+                        onClick={() => removeFrame(frame.id)}
                       >
                         <Trash2 size={13} /> Remove from spread
                       </button>
