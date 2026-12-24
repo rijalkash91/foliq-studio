@@ -110,6 +110,7 @@ import { saveFile } from "./save.ts";
 import { albumZip, renderSpread } from "./export.ts";
 import { usePaperFit } from "./usePaperFit.ts";
 import { fullBleedLayout, layoutPresets } from "./layouts.ts";
+import { maxSpreads, planAutoDesign } from "./autodesign";
 import WorkspacePicker from "./WorkspacePicker.tsx";
 import type { Workspace } from "./WorkspacePicker.tsx";
 
@@ -1535,6 +1536,7 @@ export default function App() {
     setView("editor");
   }
   function autoDesign() {
+    if (preview || busy) return;
     if (!project.assets.length) {
       choosePhotoFiles();
       return;
@@ -1543,22 +1545,36 @@ export default function App() {
       selectedAssets.length ? selectedAssets.includes(a.id) : !used.has(a.id),
     );
     if (!available.length) {
-      notify("All photos are placed. Select photos to design more spreads.");
+      notify(
+        selectedAssets.length
+          ? "The selected photos are no longer in this album."
+          : "All photos are placed. Select photos to design more spreads.",
+      );
       return;
     }
-    const added: Spread[] = [];
-    for (let i = 0; i < available.length; i += 3)
-      added.push(
-        makeSpread(
-          available.slice(i, i + 3),
-          project,
-          `A moment to keep ${project.spreads.length + added.length + 1}`,
-        ),
+    const plan = planAutoDesign(project, available);
+    if (!plan) {
+      notify(
+        `An album holds up to ${maxSpreads} spreads. Select fewer photos. Nothing was changed.`,
       );
-    change({ ...project, spreads: [...project.spreads, ...added] });
-    navigate(added[0].id);
+      return;
+    }
+    const { spreads, filled, added } = plan;
+    change({ ...project, spreads });
+    navigate(
+      spreads.find((s) => filled.includes(s.id) || added.includes(s.id))!.id,
+    );
     setSelectedAssets([]);
-    notify(`${added.length} new spreads created. Existing spreads preserved.`);
+    const plural = (n: number, word: string) =>
+      `${n} ${word}${n > 1 ? "s" : ""}`;
+    notify(
+      `${plural(available.length, "photo")} placed: ${[
+        filled.length && `${plural(filled.length, "empty spread")} filled`,
+        added.length && `${plural(added.length, "new spread")} added`,
+      ]
+        .filter(Boolean)
+        .join(", ")}.`,
+    );
   }
   function openForm(kind: "new" | "settings") {
     setForm({
@@ -1861,7 +1877,7 @@ export default function App() {
         <span className="dock-divider" />
         <button
           className="toolbar-text"
-          title="Create spreads from selected or unused photos"
+          title="Fill empty spreads with the selected or unused photos, then add new ones. Locked spreads are kept."
           onClick={autoDesign}
           disabled={preview || !!busy}
         >

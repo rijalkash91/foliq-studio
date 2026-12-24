@@ -614,3 +614,68 @@ test("Delete does nothing without a selected photo, or in the library, fields, d
   await page.keyboard.press("Delete");
   await expect(frames(page)).toHaveCount(count);
 });
+
+test("Auto design fills empty spreads before adding new ones, as one step", async ({
+  page,
+}) => {
+  const counts = () =>
+    page
+      .locator(".spread-thumb")
+      .evaluateAll((all) =>
+        all.map((t) => t.querySelectorAll(".photo-frame").length),
+      );
+  const before = await counts();
+  const dock = page.getByRole("group", { name: "Layout controls" });
+  const auto = dock.getByRole("button", { name: "Auto design" });
+  const title = page.locator(".spread-navigation strong");
+
+  // Everything is placed: a message, and nothing to undo.
+  await auto.click();
+  await expect(page.locator(".toast")).toContainText("All photos are placed");
+  await expect(page.getByRole("button", { name: "Undo · ⌘Z" })).toBeDisabled();
+
+  // Spreads 2 and 4 are empty, and 4 is locked to stay blank.
+  for (const number of [2, 4]) {
+    await page
+      .locator(".spread-thumb")
+      .nth(number - 1)
+      .click();
+    await dock.getByRole("button", { name: "Clear", exact: true }).click();
+  }
+  await page
+    .getByRole("button", { name: "Open inspector", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Lock spread", exact: true }).click();
+  await page.locator(".spread-thumb").first().click();
+
+  await page.locator(".asset-tile").first().click();
+  await page.keyboard.press("ControlOrMeta+a");
+  const cleared = await counts();
+  expect([cleared[1], cleared[3]]).toEqual([0, 0]);
+  await auto.click();
+  await expect(page.locator(".toast")).toContainText(
+    "8 photos placed: 1 empty spread filled, 2 new spreads added.",
+  );
+  await expect(title).toContainText("02 / 8");
+  await expect(page.locator(".asset-tile.chosen")).toHaveCount(0);
+  expect(await counts()).toEqual([
+    before[0],
+    3,
+    before[2],
+    0,
+    before[4],
+    3,
+    2,
+    before[5],
+  ]);
+
+  await page.getByRole("button", { name: "Undo · ⌘Z" }).click();
+  expect(await counts()).toEqual(cleared);
+  await page.getByRole("button", { name: "Redo · ⇧⌘Z" }).click();
+  await expect(title).toContainText("/ 8");
+  await expect(page.locator(".save-status")).toHaveText("All changes saved");
+  const designed = await counts();
+  await page.reload();
+  await expect(title).toContainText("/ 8");
+  expect(await counts()).toEqual(designed);
+});

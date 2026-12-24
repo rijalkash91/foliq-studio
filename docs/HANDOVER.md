@@ -6,7 +6,7 @@ Updated: 24 December 2026
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002 and DEV-003 are done. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003 and DEV-004 are done. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -54,6 +54,17 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
 
+## DEV-004 Auto Design fills empty spreads first
+
+- `planAutoDesign` in `src/autodesign.ts` is pure and tested on its own; `autoDesign` in `App.tsx` applies it as one undo step.
+- Photos go to the empty spreads in album order, then to new spreads. Three per full spread, two on an opening or closing page (what one page of a full spread holds).
+- Spreads with photos and locked spreads are not touched. Locking an empty spread keeps it blank; there is no separate marker.
+- New spreads go in front of a closing page at the end. The photos follow the final album order, so a filled closing page gets the last ones.
+- A filled spread keeps its title, background and layout number. New spreads use the first layout, as before.
+- An album over 1,000 spreads could not be opened again, so a design that would exceed it is refused without a change.
+- Not changed: **Add spread** still appends after the closing page.
+- A closing page that is not last, for example in albums where the earlier Auto design appended after it, stays where it is and new spreads go to the end.
+
 ## DEV-003 Shortcuts and Focus return
 
 - Focus returns to the workspace it was entered from, with Tab or the button, also after a restart (`foliq-before-focus` in localStorage).
@@ -61,7 +72,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - Arrows and Tab act only as plain keys, so ⌘, Ctrl and Option combinations stay with the system. Shift+Tab leaves the canvas normally.
 - Help lists the shortcuts; keep `shortcuts` in `App.tsx` equal to the keyboard handler.
 - Kept: arrows also change layout and spread while the library has focus, so a photo can be added and the layout changed without another click.
-- Checked in the Mac app: Delete, undo, Tab to Focus and back to Essentials, and Help. The workspace menu, and so the return to Studio and Escape right after a switch, was tested in Chrome only.
+- Checked in the Mac app: Delete, undo, Tab to Focus and back to Essentials, and Help. The owner confirmed the return to Studio and Escape right after a switch (build `283289e`).
 - Not added: ⌘D, because it could mean the photo or the spread; ⌘C/⌘V, because there is no placement clipboard; a Fit shortcut, because the canvas always fits.
 
 ## DEV-002 Delete a placed photo (first slice)
@@ -78,7 +89,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - Escape clears the photo selection there, and keeps the selected frame. The selection is not part of the project: no revision, no undo step. Opening another project clears it.
 - Studio now shows the number of selected photos beside the library title; its footer is hidden.
 - The library panel has `tabIndex={-1}` because Safari and the Mac app do not focus a clicked button.
-- Unchanged: Auto design uses every selected photo, also placed ones (DEV-004), and **Add to spread** stops at 8 photos. Shift-click ranges are not implemented.
+- Unchanged: Auto design uses every selected photo, also placed ones, and **Add to spread** stops at 8 photos. Shift-click ranges are not implemented.
 
 ## V0.3.4 Recent projects and start screen
 

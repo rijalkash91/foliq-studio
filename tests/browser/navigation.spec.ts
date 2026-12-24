@@ -71,7 +71,8 @@ test("layouts, auto design and preview work from the editor toolbars in every wo
   expect(await spreads(page)).toContain("/ 6");
   await dock(page).getByRole("button", { name: "Auto design" }).click();
   await expect(page.locator(".spread-navigation strong")).toContainText(
-    "07 / 7",
+    // New spreads go before the closing page.
+    "06 / 7",
   );
   await page.getByRole("button", { name: "Undo · ⌘Z" }).click();
   await expect(page.locator(".spread-navigation strong")).toContainText("/ 6");
