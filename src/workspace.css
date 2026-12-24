@@ -2016,3 +2016,112 @@ select:focus-visible {
   font-size: 11px;
   margin-top: 4px;
 }
+.modal-backdrop.cover {
+  background: var(--canvas);
+  backdrop-filter: none;
+}
+.cover .modal {
+  box-shadow: 0 8px 30px #14251e14;
+}
+.project-continue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 15px 16px;
+  color: var(--text);
+  text-align: left;
+  background: var(--tint);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.project-continue:hover:not(:disabled) {
+  border-color: var(--control-border);
+}
+.project-continue svg {
+  flex-shrink: 0;
+  color: var(--green);
+}
+.project-continue span,
+.recent-open {
+  min-width: 0;
+}
+.project-continue strong,
+.recent-open strong {
+  display: block;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 19px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.project-continue small,
+.recent-open small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+}
+.project-start {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+  margin-top: 10px;
+}
+.project-start .button {
+  justify-content: center;
+}
+.recent-heading {
+  margin: 24px 0 8px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 650;
+}
+.recent-empty {
+  color: var(--muted);
+  font-size: 12px;
+}
+.recent-list {
+  max-height: 290px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.recent-list li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+}
+.recent-open {
+  flex: 1;
+  padding: 10px;
+  color: var(--text);
+  text-align: left;
+  border-radius: 6px;
+}
+.recent-open:hover:not(:disabled) {
+  background: var(--tint);
+}
+.recent-open:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.recent-open:disabled strong {
+  color: var(--muted);
+}
+.at-launch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 20px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.at-launch input {
+  margin: 0;
+  accent-color: var(--green);
+}

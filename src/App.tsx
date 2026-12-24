@@ -18,6 +18,7 @@ import {
   FileImage,
   FolderOpen,
   FolderOutput,
+  History,
   Grid2X2,
   HardDrive,
   Images,
@@ -90,7 +91,8 @@ import {
   releaseProject,
   saveProject,
 } from "./project.ts";
-import type { SaveMode, ProjectFile } from "./project.ts";
+import type { SaveMode, ProjectFile, RecentProject } from "./project.ts";
+import { Projects, showsAtLaunch } from "./Projects.tsx";
 import {
   checkPhotos,
   choosePhotos,
@@ -123,7 +125,10 @@ type Modal =
   | "replace"
   | "unsaved"
   | "convert"
+  | "projects"
   | null;
+/** What happens once unsaved work is settled. */
+type Switch = "new" | "open" | "quit" | RecentProject;
 type OpenedAlbum = Awaited<ReturnType<typeof parsePortable>> & {
   photos?: LinkedPhotos;
 };
@@ -407,12 +412,15 @@ function ModalShell({
   children,
   onClose,
   wide = false,
+  cover = false,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** Hides everything behind the dialog. */
+  cover?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -444,9 +452,9 @@ function ModalShell({
   }, [onClose]);
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop ${cover ? "cover" : ""}`}
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!cover && e.target === e.currentTarget) onClose();
       }}
     >
       <div
@@ -498,7 +506,7 @@ export default function App() {
     stopConverting = useRef(false),
     autosaving = useRef<Promise<boolean>>(Promise.resolve(true)),
     lastFailure = useRef(""),
-    [switchTo, setSwitchTo] = useState<"new" | "open" | "quit">("open"),
+    [switchTo, setSwitchTo] = useState<Switch>("open"),
     [recovered, setRecovered] = useState(true),
     [guarding, setGuarding] = useState(false),
     closing = useRef(false),
@@ -756,6 +764,7 @@ export default function App() {
         setActiveId(
           next.project.spreads[1]?.id || next.project.spreads[0]?.id || "",
         );
+        if (desktop && showsAtLaunch()) setModal("projects");
         setReady(true);
         setSaveState(
           stored ? "Recovered from this device" : "Saved on this device",
@@ -870,7 +879,8 @@ export default function App() {
         desktop && (e.metaKey || e.ctrlKey) ? e.key.toLowerCase() : "";
       if (command === "s" || (/^[no]$/.test(command) && !e.shiftKey)) {
         e.preventDefault();
-        if (modal || busy || e.repeat) return;
+        if (busy || e.repeat) return;
+        if (modal && !(modal === "projects" && command !== "s")) return;
         if (command === "s") void saveToFile(e.shiftKey ? "saveAs" : "save");
         else void requestSwitch(command === "n" ? "new" : "open");
         return;
@@ -1085,7 +1095,7 @@ export default function App() {
     }
   }
   // Desktop: unsaved work is settled first, then the file is chosen and checked.
-  async function requestSwitch(to: "new" | "open") {
+  async function requestSwitch(to: Exclude<Switch, "quit">) {
     const { project, past, future } = latest.current;
     const untouched = !project.assets.length && !past.length && !future.length;
     if (file?.revision === project.revision || untouched) {
@@ -1126,20 +1136,21 @@ export default function App() {
     setSwitchTo("quit");
     setModal("unsaved");
   }
-  function continueSwitch(to: "new" | "open" | "quit") {
-    setModal(null);
+  function continueSwitch(to: Switch) {
+    // The project list stays until another project is really open.
+    if (modal !== "projects") setModal(null);
     if (to === "quit") {
       void quitApp().catch((error) => notify(errorMessage(error)));
       return;
     }
     if (to === "new") openForm("new");
-    else void openProject();
+    else void openProject(to === "open" ? undefined : to);
   }
-  async function openProject() {
+  async function openProject(recent?: RecentProject) {
     setBusy("Opening project…");
     setOpening(true);
     try {
-      const chosen = await openProjectFile();
+      const chosen = await openProjectFile(recent);
       if (chosen instanceof File)
         await replaceAlbum(await parsePortable(chosen));
       else if (chosen) {
@@ -1168,7 +1179,8 @@ export default function App() {
   }
   async function replaceAlbum(parsed: OpenedAlbum) {
     setIncoming(null);
-    closeModal();
+    // The project list hides the current album until the new one is there.
+    if (modal !== "projects") closeModal();
     setBusy(desktop ? "Opening project…" : "Opening portable album…");
     setOpening(true);
     const { id, revision } = parsed.project;
@@ -1200,6 +1212,7 @@ export default function App() {
       updatePhotos(parsed.photos ?? {});
       navigate(parsed.project.spreads[0]?.id || "");
       setView("editor");
+      closeModal();
       if (!desktop) {
         notify("Portable album opened. The source file was not modified.");
         return;
@@ -2036,6 +2049,14 @@ export default function App() {
                 </button>
                 {desktop && (
                   <>
+                    <button
+                      role="menuitem"
+                      onClick={() => setModal("projects")}
+                      disabled={!!busy}
+                    >
+                      <History size={16} />
+                      Recent projects…
+                    </button>
                     <button
                       role="menuitem"
                       title="Save project · ⌘S"
@@ -3150,7 +3171,9 @@ export default function App() {
                         ? `Save changes to “${project.name}”?`
                         : modal === "convert"
                           ? "Convert to linked photos"
-                          : "Made for the stories that matter."
+                          : modal === "projects"
+                            ? "Foliq Studio"
+                            : "Made for the stories that matter."
           }
           subtitle={
             modal === "layouts"
@@ -3167,7 +3190,19 @@ export default function App() {
                 : closeModal
           }
           wide={modal === "layouts"}
+          cover={modal === "projects"}
         >
+          {modal === "projects" && (
+            <Projects
+              project={project}
+              status={status === "Saved" ? statusDetail : status}
+              busy={!!busy}
+              onContinue={closeModal}
+              onNew={() => void requestSwitch("new")}
+              onOpen={() => void requestSwitch("open")}
+              onOpenRecent={(recent) => void requestSwitch(recent)}
+            />
+          )}
           {(modal === "new" || modal === "settings") && (
             <form
               onSubmit={(e) => {

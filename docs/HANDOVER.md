@@ -1,12 +1,12 @@
 # Development handover
 
-Updated: 23 December 2026
+Updated: 24 December 2026
 
 ## State
 
 - Active branch: `codex/v0.3.1-project-save`. `main` is still the web demo baseline `fc81acc`; nothing here is merged or deployed.
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
-- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too. The owner chooses the next task.
+- V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 
 ## Desktop navigation refinement
@@ -53,6 +53,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - After a crash the recovery copy can be newer than the file; the file then catches up shortly after launch.
 - `Destination.written` holds checksums of linked files. The new checksum is recorded before the write, so a crash between the write and the record does not look like a change made elsewhere. A new date with the same contents, for example after a cloud sync, is accepted for the same reason.
 - `a_killed_app_leaves_a_whole_file_and_can_go_on_saving` kills a saving process 12 times. The full-disk test is ignored by default; its comment gives the command. A kill during a write can leave a hidden `.foliq-*.part` file beside the project.
+
+## V0.3.4 Recent projects and start screen
+
+- On desktop Foliq opens with a start screen (`src/Projects.tsx`): continue with the open project, New project, Open project, and up to 12 recent files. Project menu > **Recent projects…** shows it again. A checkbox turns it off at launch (`foliq-projects-at-launch` in localStorage).
+- The recovered project is loaded behind the screen as before, and autosave keeps working there.
+- `src-tauri/src/recent.rs` keeps the paths in `recent-projects.json` in the app data folder. A file is added when it is saved or adopted, not when it is only read. Backup copies are not listed.
+- The webview gets a file name, folder name, date and ID, never a path. `open_recent` opens only files in the list and then takes the same steps as `open_project`, including the question about unsaved work.
+- A file that is not there stays listed but disabled, because its drive may come back. The list is read again when the window gets focus. Removing an entry never touches the file.
+- Browser tests turn the screen off by default; `launch()` in `project.spec.ts` turns it on.
 
 ## V0.3.2 Linked originals (complete)
 

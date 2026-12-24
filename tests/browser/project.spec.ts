@@ -29,6 +29,8 @@ type Native = {
   target: string | null;
   failCopy: number;
   slowCopy: boolean;
+  /** Recent files besides the open one; `text` is what is on disk. */
+  recent: { id: string; name: string; text: string | null }[];
 };
 const native = (page: Page) =>
   page.evaluate(
@@ -77,8 +79,11 @@ test.beforeEach(async ({ page }) => {
           target: null,
           failCopy: 0,
           slowCopy: false,
+          recent: [],
         }),
       );
+    if (!localStorage.getItem("foliq-projects-at-launch"))
+      localStorage.setItem("foliq-projects-at-launch", "no");
     localStorage.setItem("foliq-workspace", "studio");
     // The window asks to close; Rust only forwards this while work is unsaved.
     const listeners: (() => void)[] = [];
@@ -117,9 +122,32 @@ test.beforeEach(async ({ page }) => {
         state.released++;
         return done(undefined);
       }
-      if (command === "open_project") {
-        const next = state.opens.shift();
-        state.opened++;
+      if (command === "recent_projects")
+        return [
+          ...(state.file
+            ? [{ id: "open", name: state.file.name, text: "" }]
+            : []),
+          ...state.recent,
+        ].map(({ id, name, text }) => ({
+          id,
+          name,
+          folder: "Albums",
+          modified: text === null ? null : 1_790_000_000_000,
+          missing: text === null,
+          current: id === "open" && state.file?.id === data.id,
+        }));
+      if (command === "forget_recent") {
+        state.recent = state.recent.filter((item) => item.id !== data.id);
+        return done(undefined);
+      }
+      if (command === "open_project" || command === "open_recent") {
+        const known = state.recent.find((item) => item.id === data?.id);
+        if (command === "open_recent" && !known?.text)
+          throw { code: "missing", message: "The project file was moved." };
+        const next = known
+          ? { name: known.name, text: known.text! }
+          : state.opens.shift();
+        if (!known) state.opened++;
         state.pending = next?.name ?? null;
         state.pendingLinks = {};
         state.pendingLinked = !!next?.text.startsWith(
@@ -1036,4 +1064,135 @@ test("work recovered after a crash reaches the project file", async ({
     "save",
     "auto",
   ]);
+});
+
+const start = (page: Page) =>
+  page.getByRole("dialog", { name: "Foliq Studio" });
+const launch = async (page: Page) => {
+  await page.evaluate(() =>
+    localStorage.setItem("foliq-projects-at-launch", "yes"),
+  );
+  await page.reload();
+  await expect(start(page)).toBeVisible();
+};
+
+test("Foliq opens with the recent projects, and one click opens another", async ({
+  page,
+}) => {
+  await save(page, "Wedding.foliq");
+  await setNative(page, {
+    recent: [
+      { id: "r1", name: "Other.foliq", text: portable("other", "Other album") },
+      { id: "r2", name: "Gone.foliq", text: null },
+    ],
+  });
+  await launch(page);
+  await expect(start(page)).toContainText("Continue with “A day to remember”");
+  await expect(start(page)).toContainText("Saved to Wedding.foliq");
+  // The open project is not listed a second time.
+  await expect(start(page).getByRole("listitem")).toHaveCount(2);
+  await expect(
+    start(page).getByRole("button", { name: /^Gone Not found/ }),
+  ).toBeDisabled();
+  await start(page).getByRole("button", { name: "Remove Gone" }).click();
+  await expect(start(page).getByRole("listitem")).toHaveCount(1);
+  expect((await native(page)).recent.map((item) => item.id)).toEqual(["r1"]);
+
+  await start(page)
+    .getByRole("button", { name: /^Other Albums/ })
+    .click();
+  await expect(title(page, "Other album")).toBeVisible();
+  await expect(start(page)).toHaveCount(0);
+  await expect(status(page)).toHaveAttribute("title", "Saved to Other.foliq");
+  expect((await native(page)).opened).toBe(0);
+});
+
+test("continuing changes nothing, and the start screen can be turned off", async ({
+  page,
+}) => {
+  await rename(page, "Edited");
+  await page.waitForTimeout(900);
+  await launch(page);
+  await expect(start(page)).toContainText("Not saved yet");
+  await expect(start(page)).toContainText("Projects you save or open");
+  await start(page).getByLabel("Show this screen when Foliq opens").uncheck();
+  await start(page)
+    .getByRole("button", { name: /^Continue with/ })
+    .click();
+  await expect(start(page)).toHaveCount(0);
+  await expect(page.getByLabel("Spread name")).toHaveValue("Edited");
+  await page.reload();
+  await expect(status(page)).toHaveText("Not saved yet");
+  await expect(start(page)).toHaveCount(0);
+  expect((await native(page)).saves).toEqual([]);
+  // It is always available from the menu.
+  await menu(page, "Recent projects…");
+  await expect(start(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(start(page)).toHaveCount(0);
+});
+
+test("a recent project never replaces unsaved work without asking", async ({
+  page,
+}) => {
+  await rename(page, "Edited");
+  await setNative(page, {
+    recent: [
+      { id: "r1", name: "Other.foliq", text: portable("other", "Other album") },
+    ],
+  });
+  await menu(page, "Recent projects…");
+  await start(page)
+    .getByRole("button", { name: /^Other Albums/ })
+    .click();
+  await answer(page, "Cancel");
+  await expect(title(page, "A day to remember")).toBeVisible();
+  await expect(page.getByLabel("Spread name")).toHaveValue("Edited");
+
+  await setNative(page, { dialogs: ["Wedding.foliq"] });
+  await menu(page, "Recent projects…");
+  await start(page)
+    .getByRole("button", { name: /^Other Albums/ })
+    .click();
+  await answer(page, "Save");
+  await expect(title(page, "Other album")).toBeVisible();
+  expect((await native(page)).saves.map((item) => item.name)).toEqual([
+    "Wedding.foliq",
+  ]);
+});
+
+test("the start screen stays when nothing is opened", async ({ page }) => {
+  await save(page, "Wedding.foliq");
+  await setNative(page, {
+    opens: [null],
+    recent: [
+      { id: "r1", name: "Other.foliq", text: portable("other", "Other album") },
+      { id: "r2", name: "Broken.foliq", text: "not a project" },
+    ],
+  });
+  await launch(page);
+  await start(page).getByRole("button", { name: "Open project…" }).click();
+  await expect.poll(async () => (await native(page)).opened).toBe(1);
+  await expect(start(page)).toBeVisible();
+  await start(page)
+    .getByRole("button", { name: /^Broken/ })
+    .click();
+  await expect(page.locator(".toast")).toBeVisible();
+  await expect(start(page)).toBeVisible();
+  // The file disappears after the list was shown.
+  await setNative(page, {
+    recent: [{ id: "r1", name: "Other.foliq", text: null }],
+  });
+  await start(page)
+    .getByRole("button", { name: /^Other Albums/ })
+    .click();
+  await expect(page.locator(".toast")).toContainText("was moved");
+  await expect(
+    start(page).getByRole("button", { name: /^Other Not found/ }),
+  ).toBeDisabled();
+  await expect(start(page)).toContainText("Saved to Wedding.foliq");
+  await page.keyboard.press("ControlOrMeta+n");
+  await expect(
+    page.getByRole("dialog", { name: "Start a new story" }),
+  ).toBeVisible();
 });

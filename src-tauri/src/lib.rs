@@ -3,6 +3,7 @@ mod convert;
 pub mod linked;
 pub mod photos;
 mod project;
+mod recent;
 mod save;
 
 use tauri::Manager;
@@ -31,6 +32,9 @@ pub fn run() {
             project::adopt_project,
             project::release_project,
             project::project_file,
+            recent::recent_projects,
+            recent::open_recent,
+            recent::forget_recent,
             photos::choose_photos,
             photos::link_photo,
             photos::refresh_photo,

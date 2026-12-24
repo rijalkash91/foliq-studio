@@ -67,12 +67,17 @@ export function nativeError(error: unknown): Error {
 export type OpenedProject = { project: unknown; photos: LinkedPhotos };
 
 /**
- * Asks for a project file and returns its contents, or null when cancelled.
+ * Asks for a project file, or reads a recent one, and returns its contents, or
+ * null when cancelled.
  * A portable project is returned as a file for `parsePortable`. Nothing changes until the contents are validated and `adoptProject` is called.
  */
-export async function openProjectFile(): Promise<File | OpenedProject | null> {
+export async function openProjectFile(
+  recent?: RecentProject,
+): Promise<File | OpenedProject | null> {
   try {
-    const data = await invoke<ArrayBuffer | number[]>("open_project");
+    const data = await (recent
+      ? invoke<ArrayBuffer | number[]>("open_recent", { id: recent.id })
+      : invoke<ArrayBuffer | number[]>("open_project"));
     const bytes = new Uint8Array(data);
     if (!bytes.length) return null;
     const linked = '{"format":"foliq-studio-opened"';
@@ -83,6 +88,23 @@ export async function openProjectFile(): Promise<File | OpenedProject | null> {
     throw nativeError(error);
   }
 }
+
+/** A project file that was saved or opened before. Its path stays in Rust. */
+export type RecentProject = {
+  id: string;
+  name: string;
+  folder: string;
+  modified: number | null;
+  missing: boolean;
+  /** This is the file of the open project. */
+  current: boolean;
+};
+/** The last used file comes first. `id` is the open project. */
+export const recentProjects = (id: string): Promise<RecentProject[]> =>
+  invoke("recent_projects", { id });
+/** Takes a file off the list without touching the file. */
+export const forgetRecent = (id: string): Promise<void> =>
+  invoke("forget_recent", { id });
 
 /** `linked` tells whether the file links to its photos or contains them. */
 export type ProjectFile = { name: string; revision: number; linked: boolean };

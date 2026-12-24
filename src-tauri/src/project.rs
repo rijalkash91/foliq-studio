@@ -2,6 +2,7 @@ use crate::{
     convert::Conversion,
     linked::{self, FormatError, Kind},
     photos::{Link, Photos, Status},
+    recent::Recent,
     save::{choose_target, describe, write_atomic},
 };
 use percent_encoding::percent_decode_str;
@@ -31,6 +32,7 @@ pub struct ProjectSession {
     opened: Mutex<Option<OpenedFile>>,
     /// Remembers the destination between launches.
     store: Option<PathBuf>,
+    pub(crate) recent: Recent,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -250,7 +252,17 @@ pub fn project_file(session: State<'_, ProjectSession>, id: String) -> Option<Sa
 impl ProjectSession {
     pub fn load(app: &AppHandle) -> Self {
         match app.path().app_data_dir() {
-            Ok(folder) => Self::open(folder.join("project-session.json")),
+            Ok(folder) => {
+                let session = Self {
+                    recent: Recent::open(folder.join("recent-projects.json")),
+                    ..Self::open(folder.join("project-session.json"))
+                };
+                // The file from a version that did not keep a list yet.
+                if let Some(current) = session.lock().as_ref() {
+                    session.recent.add(&current.target);
+                }
+                session
+            }
             Err(_) => Self::default(),
         }
     }
@@ -278,6 +290,20 @@ impl ProjectSession {
             })
     }
 
+    pub(crate) fn target(&self, project_id: &str) -> Option<PathBuf> {
+        self.lock()
+            .as_ref()
+            .filter(|current| current.project_id == project_id)
+            .map(|current| current.target.clone())
+    }
+
+    pub(crate) fn read_recent(&self, id: &str) -> Result<Vec<u8>, SaveError> {
+        let target = self.recent.find(id).ok_or_else(|| {
+            SaveError::new("missing", "This project is no longer in the list.")
+        })?;
+        self.read(target)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Destination>> {
         // The destination is replaced in one step, so it is valid even after a panic.
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
@@ -286,8 +312,16 @@ impl ProjectSession {
     fn read(&self, target: PathBuf) -> Result<Vec<u8>, SaveError> {
         let mut opened = self.opened.lock().unwrap_or_else(PoisonError::into_inner);
         *opened = None;
-        let unreadable = |error: io::Error| {
-            SaveError::new("failed", format!("The project could not be opened: {error}"))
+        let unreadable = |error: io::Error| match error.kind() {
+            io::ErrorKind::NotFound => SaveError::new(
+                "missing",
+                "The project file was moved or deleted, or its drive is disconnected.",
+            ),
+            io::ErrorKind::PermissionDenied => SaveError::new(
+                "failed",
+                "Foliq does not have permission to read that file. Use Open project to choose it again.",
+            ),
+            _ => SaveError::new("failed", format!("The project could not be opened: {error}")),
         };
         // Taken before reading, so a change during the read is noticed on save.
         let stamp = stamp(&target).map_err(unreadable)?;
@@ -364,6 +398,7 @@ impl ProjectSession {
             revision,
             linked: destination.linked,
         };
+        self.recent.add(&destination.target);
         *current = Some(destination);
         Some(file)
     }
@@ -421,6 +456,7 @@ impl ProjectSession {
         if self.remember(&destination).is_err() {
             let _ = self.forget();
         }
+        self.recent.add(&destination.target);
         let name = file_name(&destination.target);
         *current = Some(destination);
         Ok(Outcome::Saved {
@@ -932,7 +968,7 @@ mod tests {
             (empty, "invalid"),
             (large, "invalid"),
             (unknown, "invalid"),
-            (folder.join("gone"), "failed"),
+            (folder.join("gone"), "missing"),
         ] {
             let session = ProjectSession::default();
             session.read(valid.clone()).unwrap();
@@ -1084,6 +1120,47 @@ mod tests {
         drop(file);
         fs::remove_file(filler).unwrap();
         assert!(auto().is_ok());
+    }
+
+    #[test]
+    fn saved_and_opened_files_become_recent_and_can_be_opened_again() {
+        let folder = folder("project-recent");
+        let (saved, opened) = (folder.join("Saved.foliq"), folder.join("Opened.foliq"));
+        fs::write(&opened, PORTABLE).unwrap();
+        let photos = Photos::default();
+        let session = ProjectSession::default();
+        let id = |name: &str| {
+            let hash = checksum(folder.join(name).as_os_str().as_encoded_bytes());
+            hash[..24].to_string()
+        };
+        // Only looking at a file, or failing to save one, does not list it.
+        session.read(opened.clone()).unwrap();
+        let nowhere = folder.join("gone/Album.foliq");
+        assert!(session
+            .save(&document("a", 1, PORTABLE), Mode::Save, || Ok(Some(nowhere)))
+            .is_err());
+        assert_eq!(code_of(session.read_recent(&id("Opened.foliq"))), "missing");
+
+        session.read(opened.clone()).unwrap();
+        session.adopt("b".into(), 1, &photos).unwrap();
+        session
+            .save(&document("a", 1, PORTABLE), Mode::SaveAs, || Ok(Some(saved.clone())))
+            .unwrap();
+        assert_eq!(session.target("a"), Some(saved.clone()));
+        assert_eq!(session.target("b"), None);
+
+        // Opening from the list ends in the same place as the dialog.
+        assert_eq!(session.read_recent(&id("Opened.foliq")).unwrap(), PORTABLE);
+        assert_eq!(session.target("a"), Some(saved.clone()));
+        session.adopt("b".into(), 1, &photos).unwrap();
+        assert_eq!(session.target("b"), Some(opened));
+
+        fs::remove_file(&saved).unwrap();
+        assert_eq!(code_of(session.read_recent(&id("Saved.foliq"))), "missing");
+        fs::remove_dir_all(folder).unwrap();
+    }
+    fn code_of(result: Result<Vec<u8>, SaveError>) -> &'static str {
+        result.unwrap_err().code
     }
 
     #[test]
