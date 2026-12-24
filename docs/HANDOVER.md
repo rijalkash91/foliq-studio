@@ -63,8 +63,9 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - If an original cannot be read, nothing is changed and the message names it. The file's own date is never used instead.
 - The owner confirmed sorting one spread in the Mac app at `e37a482`.
 - Sort also works across several spreads, by the owner's choice as one story: photos move between the selected spreads, while each keeps its layout and number of photos. Locked spreads are left as they are, and the message says so.
-- Select spreads in the Spreads panel with ⌘-click or ⇧-click, or click one and press ⌘A. ⌘A selects the photos of the library after a click anywhere else. A plain click, an arrow key or Escape ends the selection. Only Sort uses it so far.
-- Sorting across spreads is tested in Chrome, not yet in the Mac app.
+- Select spreads in the Spreads panel with ⌘-click or ⇧-click, or click one and press ⌘A. ⌘A selects the photos of the library after a click anywhere else. A plain click or an arrow key ends the selection. Only Sort uses it so far.
+- ⌘D, Escape or a click on an empty area deselects everything in the editor: photos of the library, spreads and the photo on the spread. The owner asked for one rule everywhere, so Escape no longer depends on the panel. Buttons, toolbars, the inspector, closing a menu and dragging keep the selection. In Preview, Escape only leaves Preview.
+- The owner confirmed sorting across spreads in the Mac app at `1c7adde`. In the Mac app ⌘D and a click on an empty area were checked with library photos and a photo on the spread.
 
 ## DEV-004 Auto Design fills empty spreads first
 

@@ -508,14 +508,15 @@ test("Select All follows the Unused filter and leaves the canvas, dialogs and ot
   await page.keyboard.press("Escape");
   await expect(chosen(page)).toHaveCount(0);
 
-  // The canvas has its own context: neither key touches the photo selection.
+  // Select All belongs to a panel; Escape deselects everything everywhere.
   await page.locator(".canvas-stage").focus();
   await page.keyboard.press("ControlOrMeta+a");
   await expect(chosen(page)).toHaveCount(0);
   await tiles(page).first().click();
   await page.locator(".canvas-stage").focus();
   await page.keyboard.press("Escape");
-  await expect(chosen(page)).toHaveCount(1);
+  await expect(chosen(page)).toHaveCount(0);
+  await tiles(page).first().click();
 
   await page.getByRole("button", { name: "Help and storage" }).click();
   await page.keyboard.press("ControlOrMeta+a");

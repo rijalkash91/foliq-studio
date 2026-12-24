@@ -161,7 +161,8 @@ const shortcuts: [string, string][] = [
   ["← →", "Previous or next spread"],
   ["↑ ↓", "Previous or next layout"],
   ["Tab", "Focus and back, from the canvas"],
-  ["Esc", "Clear the selection or leave Preview"],
+  [withCommand("D"), "Deselect everything, like a click on an empty area"],
+  ["Esc", "Deselect everything or leave Preview"],
 ];
 /** What happens once unsaved work is settled. */
 type Switch = "new" | "open" | "quit" | RecentProject;
@@ -769,6 +770,12 @@ export default function App() {
     setSelectedFrame("");
     setSelectedSpreads([]);
   }
+  /** Photos of the library, spreads and the photo on the spread alike. */
+  function deselect() {
+    setSelectedFrame("");
+    setSelectedAssets([]);
+    setSelectedSpreads([]);
+  }
   /** ⌘-click adds or removes a spread, ⇧-click selects up to it. */
   function selectSpread(id: string, range: boolean) {
     if (!active) return;
@@ -973,11 +980,31 @@ export default function App() {
         return;
       }
       if (
+        (e.metaKey || e.ctrlKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "d"
+      ) {
+        // Never the browser's bookmark dialog.
+        e.preventDefault();
+        if (
+          view === "editor" &&
+          !preview &&
+          !modal &&
+          !pageContext &&
+          !busy &&
+          !target.closest('[role="menu"]')
+        )
+          deselect();
+        return;
+      }
+      if (
         modal ||
         pageContext ||
         busy ||
         target.closest(
-          'input,textarea,select,[contenteditable="true"],[role="dialog"],[role="menu"],summary',
+          // A slider keeps the focus after use, and Escape means nothing to it.
+          `input${e.key === "Escape" ? ':not([type="range"])' : ""},textarea,select,[contenteditable="true"],[role="dialog"],[role="menu"],summary`,
         )
       )
         return;
@@ -1065,17 +1092,48 @@ export default function App() {
         if (!e.repeat) toggleFocus();
       }
       if (e.key === "Escape") {
-        if (forLibrary && !preview) setSelectedAssets([]);
-        if (!inLibrary && !preview) setSelectedSpreads([]);
-        // Leaving the photo selection must not also drop the selected frame.
-        if (!inLibrary || preview || !selectedAssets.length)
+        if (preview) {
           setSelectedFrame("");
-        setPreview(false);
+          setPreview(false);
+        } else deselect();
       }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   });
+  useEffect(() => {
+    if (view !== "editor" || preview) return;
+    // Controls, and the panels that act on the selection, keep it.
+    const empty = (target: EventTarget | null) =>
+      target instanceof Element &&
+      !!target.closest(".app") &&
+      !target.closest(
+        'button,a,input,textarea,select,label,summary,[role="button"],[role="menu"],[role="dialog"],.app-header,.layout-bar,.stage-tools,.inspector,.toast,.context-backdrop,.modal-backdrop',
+      );
+    let start: { x: number; y: number } | null = null;
+    const down = (e: globalThis.PointerEvent) => {
+      // The click that closes a menu does only that.
+      const menu = [...document.querySelectorAll('[role="menu"]')].some(
+        (m) => !m.closest("details:not([open])"),
+      );
+      start = !menu && empty(e.target) ? { x: e.clientX, y: e.clientY } : null;
+    };
+    const click = (e: MouseEvent) => {
+      const from = start;
+      start = null;
+      if (!from || !empty(e.target)) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return;
+      // Dragging, for example a scroll bar, is not a click.
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4) return;
+      deselect();
+    };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("click", click);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("click", click);
+    };
+  }, [view, preview]);
   useEffect(() => {
     const pointer = (e: globalThis.PointerEvent) => {
       const target = e.target as Element;
@@ -1085,8 +1143,9 @@ export default function App() {
         !!target.closest(".filmstrip") &&
         !target.closest(".text-button,.add-spread-tile");
     };
-    window.addEventListener("pointerdown", pointer);
-    return () => window.removeEventListener("pointerdown", pointer);
+    // Photos on the spread keep the event to themselves, so listen first.
+    window.addEventListener("pointerdown", pointer, true);
+    return () => window.removeEventListener("pointerdown", pointer, true);
   }, []);
   /**
    * New desktop projects link to the chosen files. Projects that already contain
