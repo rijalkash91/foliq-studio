@@ -10,6 +10,10 @@ Updated: 24 December 2026
 - V0.2 packaging and full offline validation are still open.
 - The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 and BETA-002 are done in the code; next is BETA-003, when the owner says so.
 
+## Panels fit their contents
+
+Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
+
 ## BETA-002 Export for print
 
 The header has one **Export** menu: **Export for Print** (Mac app only) and **Export for Proof**, which is the watermarked proof as before. The CSV stays in Retouch.

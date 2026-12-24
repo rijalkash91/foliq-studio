@@ -7,7 +7,13 @@ import {
   useState,
   useMemo,
 } from "react";
-import type { CSSProperties, PointerEvent, ReactNode, RefObject } from "react";
+import type {
+  CSSProperties,
+  PointerEvent,
+  ReactNode,
+  RefObject,
+  WheelEvent,
+} from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -613,6 +619,13 @@ function AlbumCanvas({
       )}
     </div>
   );
+}
+/** A mouse wheel goes up and down only; a row of pictures goes sideways. */
+function scrollSideways(e: WheelEvent<HTMLDivElement>) {
+  const list = e.currentTarget;
+  if (e.shiftKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+  if (getComputedStyle(list).overflowY === "hidden")
+    list.scrollLeft += e.deltaY;
 }
 function ModalShell({
   title,
@@ -3053,7 +3066,7 @@ export default function App() {
           Unused <span>{project.assets.length - used.size}</span>
         </button>
       </div>
-      <div className="photo-grid">
+      <div className="photo-grid" onWheel={scrollSideways}>
         {filteredAssets.map((a, i) => (
           <button
             key={a.id}
@@ -4021,7 +4034,7 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-                <div className="spread-list">
+                <div className="spread-list" onWheel={scrollSideways}>
                   {project.spreads.map((s, i) => (
                     <Fragment key={s.id}>
                       {i > 0 && !preview && (
@@ -4097,6 +4110,7 @@ export default function App() {
                   ))}
                   <button
                     className="add-spread-tile"
+                    aria-label="New spread"
                     onClick={() => addSpread()}
                     disabled={preview}
                   >

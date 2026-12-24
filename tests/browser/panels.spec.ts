@@ -121,3 +121,77 @@ test("each workspace has sizes of its own, and Focus and Preview none", async ({
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(handles.first()).not.toBeVisible();
 });
+
+for (const workspace of ["Essentials", "Studio"])
+  test(`the pictures fit the panels of ${workspace} at every size, without a scroll bar`, async ({
+    page,
+  }) => {
+    const studio = workspace === "Studio";
+    for (const [width, height] of [
+      [1440, 900],
+      [1100, 720],
+    ])
+      for (const [left, bottom] of [
+        [0, 0],
+        [140, 150],
+        [300, 240],
+        [480, 420],
+      ]) {
+        await page.setViewportSize({ width, height });
+        await page.evaluate(
+          ([name, left, bottom]) =>
+            localStorage.setItem(
+              "foliq-panels",
+              JSON.stringify(left ? { [name]: { left, bottom } } : {}),
+            ),
+          [workspace.toLowerCase(), left, bottom] as const,
+        );
+        await page.reload();
+        await page
+          .getByRole("heading", { name: "A day to remember" })
+          .waitFor();
+        await choose(page, workspace);
+        const lists = await page.evaluate(() =>
+          [".spread-list", ".photo-grid"].map((name) => {
+            const list = document.querySelector<HTMLElement>(name)!;
+            const at = list.getBoundingClientRect();
+            const first = list
+              .querySelector(".spread-thumb, .asset-tile")!
+              .getBoundingClientRect();
+            return {
+              wider: list.scrollWidth - list.clientWidth,
+              higher: list.scrollHeight - list.clientHeight,
+              // A bar takes room from the content.
+              bar:
+                list.offsetWidth -
+                list.clientWidth +
+                list.offsetHeight -
+                list.clientHeight,
+              // The number and the name below the picture included.
+              below: at.bottom - first.bottom,
+              left: first.left - at.left,
+              size: Math.min(first.width, first.height),
+            };
+          }),
+        );
+        const [column, row] = studio ? lists : [lists[1], lists[0]];
+        const where = `${width} ${left} ${bottom}`;
+        expect(column.wider, where).toBe(0);
+        // Room for the line around the open spread.
+        expect(column.left, where).toBeGreaterThanOrEqual(1);
+        expect(row.higher, where).toBe(0);
+        expect(row.below, where).toBeGreaterThanOrEqual(0);
+        for (const list of lists) {
+          expect(list.bar, where).toBe(0);
+          expect(list.size, where).toBeGreaterThan(40);
+        }
+      }
+  });
+
+test("a mouse wheel moves a row of spreads sideways", async ({ page }) => {
+  await drag(page, page.getByRole("separator").nth(1), 0, -200);
+  const list = page.locator(".spread-list");
+  await list.hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => list.evaluate((el) => el.scrollLeft)).toBe(300);
+});

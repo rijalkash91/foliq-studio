@@ -1220,12 +1220,6 @@ select:focus-visible {
   padding: 5px 22px 14px;
   gap: 9px;
 }
-.app .horizontal .asset-tile {
-  width: 89px;
-}
-.app .horizontal .asset-image {
-  height: 109px;
-}
 .app .horizontal .asset-tile > span {
   font-size: 9px;
 }
@@ -1633,12 +1627,6 @@ select:focus-visible {
     height: 57px;
     min-height: 57px;
   }
-  .app .horizontal .asset-tile {
-    width: 99px;
-  }
-  .app .horizontal .asset-image {
-    height: 122px;
-  }
   .app .horizontal .panel-title {
     height: 61px;
     min-height: 61px;
@@ -1708,12 +1696,6 @@ select:focus-visible {
   }
   .app.workspace-studio .stage-size {
     display: none;
-  }
-  .app .horizontal .asset-image {
-    height: 94px;
-  }
-  .app .horizontal .asset-tile {
-    width: 80px;
   }
   .app .library-search {
     margin-inline: 14px;
@@ -1989,12 +1971,6 @@ select:focus-visible {
   }
   .app .horizontal .photo-grid {
     padding-inline: 10px;
-  }
-  .app .horizontal .asset-image {
-    height: 74px;
-  }
-  .app .horizontal .asset-tile {
-    width: 64px;
   }
   .app .horizontal .asset-tile > span {
     font-size: 8px;
@@ -2465,17 +2441,65 @@ select:focus-visible {
 .app .editor-body[data-left] .asset-panel:not(.horizontal) .photo-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(105px, 50% - 4px), 1fr));
 }
-.app:not(.workspace-studio) .editor-body[data-bottom] .spread-thumb {
-  width: max(
-    clamp(128px, 9.625vw, 154px),
-    (var(--bottom-size) - 122px) * var(--spread-ratio) + 8px
-  );
+.app .editor-body[data-left] .asset-panel:not(.horizontal) .asset-image {
+  height: auto;
+  aspect-ratio: 0.92;
 }
-.app .editor-body[data-bottom] .horizontal .asset-image {
-  height: max(74px, var(--bottom-size) - 87px);
+/* Along the bottom the height of the panel decides, whatever its size is. */
+.app:not(.workspace-studio) .spread-list,
+.app .horizontal .photo-grid {
+  container-type: size;
+  overflow: auto hidden;
 }
-.app .editor-body[data-bottom] .horizontal .asset-tile {
-  width: calc(max(74px, var(--bottom-size) - 87px) * 0.82);
+/* 27 pixels are for the number below, 8 for the edge around it. */
+.app:not(.workspace-studio) .spread-thumb {
+  width: calc((max(24px, 100cqh - 27px) - 8px) * var(--spread-ratio) + 8px);
+}
+.app:not(.workspace-studio) .add-spread-tile,
+.app:not(.workspace-studio) .spread-gap button {
+  height: max(24px, 100cqh - 27px);
+}
+.app .horizontal .asset-tile {
+  width: calc(max(40px, 100cqh - 20px) * 0.82);
+}
+.app .horizontal .asset-image {
+  height: max(40px, 100cqh - 20px);
+}
+.app .horizontal .asset-tile > span {
+  line-height: 14px;
+}
+.app.workspace-studio .spread-list,
+.app .asset-panel:not(.horizontal) .photo-grid {
+  overflow: hidden auto;
+}
+.app .add-spread-tile {
+  margin-left: 0;
+}
+@container (max-height: 100px) {
+  .app .add-spread-tile span {
+    display: none;
+  }
+}
+/* Room for the line around the open spread. */
+.app.workspace-studio .spread-list {
+  padding: 3px 2px;
+}
+.app .filmstrip-heading > span {
+  white-space: nowrap;
+}
+.app.workspace-studio .filmstrip-heading > div {
+  gap: 6px;
+}
+/* Panels scroll, but show no bar for it. */
+.app .spread-list,
+.app .photo-grid,
+.app .inspector {
+  scrollbar-width: none;
+}
+.app .spread-list::-webkit-scrollbar,
+.app .photo-grid::-webkit-scrollbar,
+.app .inspector::-webkit-scrollbar {
+  display: none;
 }
 /* The spreads beside the open one show a little at the sides. */
 .app .spread-peek {
