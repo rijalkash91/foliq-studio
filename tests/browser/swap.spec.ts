@@ -190,11 +190,16 @@ test("Option and an arrow key swap the selected photo, and nothing else", async 
   const [a] = [...before.spreads[n].frames].sort(
     (x: any, y: any) => x.x - y.x || x.y - y.y,
   );
-  // Without a selected photo they do nothing.
+  // Without a selected photo they only say what to do, also from the library.
   for (const key of ["Alt+ArrowRight", "Alt+ArrowDown"])
     await page.keyboard.press(key);
+  await expect(page.locator(".toast")).toContainText("Click a photo on the");
+  await page.locator(".asset-tile").first().click();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(page.locator(".toast")).toContainText("Click a photo on the");
   await page.locator(frame(a.id)).click({ position: { x: 60, y: 60 } });
   await page.keyboard.press("Alt+ArrowLeft");
+  await expect(page.locator(".toast")).toContainText("no photo on that side");
   await saved(page);
   expect((await stored(page)).revision).toBe(before.revision);
   await page.keyboard.press("Alt+ArrowRight");
@@ -213,4 +218,20 @@ test("Option and an arrow key swap the selected photo, and nothing else", async 
   await page.keyboard.press("Alt+ArrowLeft");
   await saved(page);
   expect(x(await stored(page))).toBe(x(before));
+});
+
+test("the keys work after the search field, also when the grip is clicked", async ({
+  page,
+}) => {
+  const n = await open(page);
+  const before = await stored(page);
+  const [a] = [...before.spreads[n].frames].sort(
+    (x: any, y: any) => x.x - y.x || x.y - y.y,
+  );
+  await page.getByLabel("Search photos").click();
+  await take(page, a.id);
+  await page.mouse.up();
+  await page.keyboard.press("Alt+ArrowRight");
+  await expect(page.locator(".toast")).toContainText("Photos swapped");
+  await expect(page.locator(frame(a.id))).toHaveClass(/selected/);
 });

@@ -66,7 +66,8 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 
 - A grip appears on a photo under the pointer and on the selected one. Dragged onto another photo of the spread, the two change places. Dragging the photo itself still moves its crop.
 - `src/swap.ts`: the places stay, frame IDs travel with their photos, and the order in `frames` changes too, like Sort. The crop stays exactly the same in a frame of the same shape; otherwise zoom and focus are kept as far as they fit, and a message says to check the crops.
-- Option (Alt) and an arrow key swap the selected photo with the one beside it. Without a selected photo these keys stay with the system.
+- Option (Alt) and an arrow key swap the selected photo with the one beside it. They work wherever the focus is, except in fields, menus and dialogs. When there is nothing to swap, a message says why: no photo selected on the spread, none on that side, or a locked spread.
+- Pressing the grip takes the focus away from a field, for example the photo search. Before that the field kept the keys and the swap did not happen.
 - Escape, the photo's own frame, an empty area and another spread change nothing. A locked spread and Preview show no grip. Moving photos to another spread is DEV-015.
 - The Photo settings panel in Essentials lies over the right page, so during a drag it fades and lets the drop through.
 - The grip prevents the default of `mousedown`. Without that WebKit selected text along the way and the swap did not happen in the Mac app, while every Chrome test passed.

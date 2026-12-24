@@ -438,7 +438,11 @@ function AlbumCanvas({
                   onGrip(e, f);
                 }}
                 // Otherwise WebKit selects text along the way and ends the drag.
-                onMouseDown={(e) => e.preventDefault()}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  // That also keeps the focus, and a field would keep the keys.
+                  (document.activeElement as HTMLElement | null)?.blur();
+                }}
                 onClick={() => onSelect?.(f.id)}
               >
                 <Move size={15} />
@@ -1106,19 +1110,27 @@ export default function App() {
           ArrowDown: "down",
         } as const
       )[e.key];
-      if (
-        direction &&
-        e.altKey &&
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.shiftKey &&
-        frame &&
-        (nowhere || target.closest(".canvas-stage"))
-      ) {
-        e.preventDefault();
-        if (e.repeat || !active) return;
-        const other = photoBeside(active.frames, frame.id, direction, project);
-        if (other) swapWith(frame.id, other);
+      if (direction && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+        if (preview || !active) return;
+        if (frame) e.preventDefault();
+        if (e.repeat) return;
+        if (active.locked)
+          notify("This spread is locked. Unlock it to move photos.");
+        else if (!frame) {
+          if (active.frames.length > 1)
+            notify(
+              `Click a photo on the spread first. Then ${mac ? "⌥" : "Alt"} and an arrow key swap it with the one beside it.`,
+            );
+        } else {
+          const other = photoBeside(
+            active.frames,
+            frame.id,
+            direction,
+            project,
+          );
+          if (other) swapWith(frame.id, other);
+          else notify("There is no photo on that side to swap with.");
+        }
         return;
       }
       // The keys below are plain keys; combinations belong to the system.
