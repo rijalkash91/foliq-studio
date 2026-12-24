@@ -127,6 +127,7 @@ import { readCaptured } from "./exif.ts";
 import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
+import { checkExport, whyBlocked } from "./exportcheck.ts";
 import { moveRect, overlaps, resizeRect } from "./arrange.ts";
 import type { Edges, Lines } from "./arrange.ts";
 import { moveItems } from "./order.ts";
@@ -838,22 +839,27 @@ export default function App() {
   }, [storedUrls, photos]);
   const findings = preflight(project, new Set(Object.keys(urls)), photos),
     errors = findings.filter((f) => f.level === "error"),
-    warnings = findings.filter((f) => f.level === "warning");
+    warnings = findings.filter((f) => f.level === "warning"),
+    toReview = errors.length + warnings.length;
+  const exportSettings = {
+    spreadIds:
+      exportScope === "all"
+        ? project.spreads.map((s) => s.id)
+        : active
+          ? [active.id]
+          : [],
+    ppi: proofPpi,
+    bleed: includeBleed && project.bleed > 0,
+  };
+  // Exactly what the export window shows, and so what the button agrees to.
+  const exportCheck =
+    modal === "export"
+      ? checkExport(project, exportSettings, new Set(Object.keys(urls)), photos)
+      : null;
   const findingGroups = Array.from(
     findings.reduce((groups, f) => {
-      const reason = f.id.startsWith("ppi-")
-        ? "ppi"
-        : f.id.startsWith("review-")
-          ? "review"
-          : f.id.startsWith("missing-")
-            ? "missing"
-            : f.id.startsWith("changed-")
-              ? "changed"
-              : f.id.startsWith("fold-")
-                ? "fold"
-                : f.id.startsWith("empty-")
-                  ? "empty"
-                  : f.id;
+      // "ppi-…" and the like come once for every photo or spread.
+      const reason = f.spreadId ? f.id.split("-")[0] : f.id;
       const group = groups.get(reason) || [];
       group.push(f);
       groups.set(reason, group);
@@ -1012,7 +1018,12 @@ export default function App() {
   }
   const toggleFocus = () =>
     setWorkspace(workspace === "focus" ? beforeFocus.current : "focus");
-  const closeModal = useCallback(() => setModal(null), []);
+  /** The export that is running, until its file is being saved. */
+  const exporting = useRef<AbortController | null>(null);
+  const closeModal = useCallback(() => {
+    exporting.current?.abort();
+    setModal(null);
+  }, []);
   const cancelSwitch = useCallback(() => {
     // Leaving mid-save would still switch once the save completes.
     if (!savingFile.current) setModal(null);
@@ -2373,23 +2384,53 @@ export default function App() {
     closeModal();
   }
   async function exportProof() {
-    if (errors.length) return;
+    if (!exportCheck || exportCheck.errors.length || busy) return;
+    const agreed = exportCheck.key,
+      settings = exportSettings,
+      stop = new AbortController();
+    // The album as it is now; changes made from here on are not part of it.
+    const p = latest.current.project;
+    const check = async () => {
+      const found = await recheckPhotos();
+      stop.signal.throwIfAborted();
+      const ready = Object.keys(urls).filter(
+        (version) => (found[version] ?? "ready") === "ready",
+      );
+      const result = checkExport(p, settings, new Set(ready), found);
+      if (result.errors.length) throw new Error(whyBlocked(p, result.errors));
+      return result;
+    };
+    exporting.current = stop;
     setBusy("Preparing screen proof…");
     try {
       await queueSave(latest.current, new Map(pendingBlobs.current));
-      const p = latest.current.project;
-      const inAlbum = new Set(
-        p.spreads.flatMap((s) => s.frames.map((f) => f.assetId)),
-      );
-      const count = problems(
-        { ...p, assets: p.assets.filter((a) => inAlbum.has(a.id)) },
-        await recheckPhotos(),
-      );
-      if (count) throw new Error(needAttention(count));
+      const { findings, key } = await check();
+      if (key !== agreed)
+        throw new Error(
+          "Nothing was exported. The checks have changed; look at them again.",
+        );
+      const [only] = settings.spreadIds;
       const blob =
-        exportScope === "current" && active
-          ? await renderSpread(p, active, urls, proofPpi, includeBleed)
-          : await albumZip(p, urls, proofPpi, setBusy, includeBleed);
+        exportScope === "current"
+          ? await renderSpread(
+              p,
+              p.spreads.find((s) => s.id === only)!,
+              urls,
+              settings.ppi,
+              settings.bleed,
+            )
+          : await albumZip(
+              p,
+              urls,
+              settings.ppi,
+              setBusy,
+              settings.bleed,
+              findings,
+              stop.signal,
+            );
+      // A photo may have been replaced while the pages were made.
+      await check();
+      exporting.current = null;
       const result = await saveFile(
         blob,
         `Foliq-${p.name.replace(/[^a-z0-9 -]/gi, "")}-R${p.revision}-proof.${exportScope === "current" ? "jpg" : "zip"}`,
@@ -2398,8 +2439,13 @@ export default function App() {
       notify(`Revision ${p.revision} screen proof exported.`);
       setModal(null);
     } catch (error) {
-      notify(errorMessage(error));
+      notify(
+        stop.signal.aborted
+          ? "Export stopped. Nothing was saved."
+          : errorMessage(error),
+      );
     } finally {
+      exporting.current = null;
       setBusy("");
     }
   }
@@ -3106,8 +3152,8 @@ export default function App() {
                 aria-current={view === key ? "page" : undefined}
                 className={view === key ? "active" : ""}
                 title={
-                  key === "preflight" && warnings.length
-                    ? `Preflight · ${warnings.length} to review`
+                  key === "preflight" && toReview
+                    ? `Preflight · ${toReview} to review`
                     : label
                 }
                 onClick={() => {
@@ -3117,8 +3163,8 @@ export default function App() {
               >
                 {icon}
                 {label}
-                {key === "preflight" && warnings.length > 0 && (
-                  <small className="nav-count">{warnings.length}</small>
+                {key === "preflight" && toReview > 0 && (
+                  <small className="nav-count">{toReview}</small>
                 )}
               </button>
             ))}
@@ -3155,7 +3201,12 @@ export default function App() {
             <WorkspacePicker value={workspace} onChange={setWorkspace} />
             <button
               className="button primary header-export"
-              onClick={() => setModal("export")}
+              onClick={() => {
+                setModal("export");
+                void recheckPhotos().catch((error) =>
+                  notify(errorMessage(error)),
+                );
+              }}
               disabled={!!busy || !active}
             >
               <Upload size={16} />
@@ -4577,7 +4628,7 @@ export default function App() {
               </p>
             </>
           )}
-          {modal === "export" && (
+          {exportCheck && (
             <>
               <div className="export-proof-card">
                 <div className="export-icon">
@@ -4630,17 +4681,20 @@ export default function App() {
                 </span>
               </label>
               <div
-                className={`export-check ${errors.length ? "has-errors" : ""}`}
+                className={`export-check ${exportCheck.errors.length ? "has-errors" : ""}`}
               >
                 <ShieldCheck size={19} />
                 <div>
                   <b>
-                    {errors.length
-                      ? `${errors.length} errors must be resolved`
+                    {exportCheck.errors.length
+                      ? `${exportCheck.errors.length} ${exportCheck.errors.length === 1 ? "error" : "errors"} must be resolved`
                       : "Ready for a screen proof"}
                   </b>
                   <span>
-                    {warnings.length} warnings · report included with album ZIP
+                    {exportCheck.warnings.length}{" "}
+                    {exportCheck.warnings.length === 1 ? "warning" : "warnings"}
+                    {exportScope === "all" &&
+                      " · report included with album ZIP"}
                   </span>
                 </div>
                 <button
@@ -4666,7 +4720,7 @@ export default function App() {
                 </button>
                 <button
                   className="button primary"
-                  disabled={!!errors.length || !!busy}
+                  disabled={!!exportCheck.errors.length || !!busy}
                   onClick={() => void exportProof()}
                 >
                   <Download size={16} /> Export proof
@@ -4892,6 +4946,14 @@ export default function App() {
         <div className="busy-indicator" role="status">
           <span className="spinner" />
           {busy}
+          {modal === "export" && (
+            <button
+              className="text-button"
+              onClick={() => exporting.current?.abort()}
+            >
+              Stop
+            </button>
+          )}
         </div>
       )}
     </div>

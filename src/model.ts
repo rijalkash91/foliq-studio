@@ -288,7 +288,8 @@ export function effectivePpi(
     Math.min(
       (asset.width * frame.crop.width) / (frame.width * project.pageWidth * 2),
       (asset.height * frame.crop.height) / (frame.height * project.pageHeight),
-    ),
+      // Exactly 300 must not become 299 by the way computers divide.
+    ) + 1e-6,
   );
 }
 export function preflight(
@@ -369,6 +370,30 @@ export function preflight(
           level: "error",
           title: "Photo crosses the fold",
           detail: `Use another layout on spread ${i + 1}.`,
+          ...location,
+        });
+      if (
+        (s.side === "opening" && f.x < 0.499999) ||
+        (s.side === "closing" && f.x + f.width > 0.500001)
+      )
+        findings.push({
+          id: `side-${f.id}`,
+          level: "error",
+          title: "Photo is off the page",
+          detail: `Spread ${i + 1} has one page. Move the photo onto it.`,
+          ...location,
+        });
+      const c = f.crop;
+      if (
+        !(c.width > 0 && c.height > 0 && c.x >= -1e-6 && c.y >= -1e-6) ||
+        c.x + c.width > 1.00001 ||
+        c.y + c.height > 1.00001
+      )
+        findings.push({
+          id: `crop-${f.id}`,
+          level: "error",
+          title: "Crop is outside the photo",
+          detail: `Set the crop of ${a.filename} on spread ${i + 1} again.`,
           ...location,
         });
       const ppi = effectivePpi(a, f, project);

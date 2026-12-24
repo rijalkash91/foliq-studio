@@ -8,7 +8,20 @@ Updated: 24 December 2026
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
 - V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, and Auto design uses it. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
-- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; next is BETA-001, when the owner says so.
+- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 is done for the proof export; next is BETA-002, when the owner says so.
+
+## BETA-001 Checks for an export
+
+The first part of DEV-008, used by the proof export. `src/exportcheck.ts` runs the same Preflight rules as the Preflight page; there is no second set.
+
+- **Scope:** only the spreads that are exported count. A missing photo on another spread no longer stops the export of the open one, and a problem names the spread and the photo by their numbers in the album.
+- **Fresh:** the linked files are looked at when the export window opens, right before the pages are made and once more after that, before anything is written. A photo that is missing, unreadable or changed at any of these moments stops the export and nothing is saved. An original whose dimensions are not those the crop was made for stops it too.
+- **Agreement:** the button agrees to exactly what the window shows. `key` holds the revision, spreads, settings and findings; if it differs after the fresh look, the export stops. Proofs need no extra step for warnings. The print export (BETA-002) must use the same key, and ask there before it accepts low resolution.
+- **New errors:** a photo on the page that a cover does not have, and a crop outside its photo. Resolution counts the cropped pixels at the printed size; exactly 300 no longer shows as 299.
+- **Stop:** an export that runs can be stopped with **Stop** or Escape. A single page that is being drawn is finished first, then thrown away.
+- The count on the Preflight tab now includes errors; it only counted warnings.
+
+Not done from DEV-008: colour profiles (still the general warning), warnings for photos near the safe zone or used twice, and a lab preset that turns warnings into errors.
 
 ## BETA-000 Baseline before the closed beta
 
@@ -29,7 +42,7 @@ Opened twice behind the locked screen, the Mac app showed an empty window, altho
 
 No failing test was found. What still stands between this and a beta:
 
-1. **Check before export (BETA-001).** Errors anywhere in the album also stop the export of one spread, low resolution needs no confirmation, and a photo that changes while the export runs is not noticed.
+1. **Check before export (BETA-001).** Done since, see above.
 2. **No print export (BETA-002).** Only watermarked proofs. They stop at 40 megapixels, less than a 15 × 15 inch album needs for a spread at 300 PPI, carry no resolution in the JPEG, and a whole album is kept in memory until the ZIP is written. Colour profiles are neither read nor written.
 3. **Large albums (BETA-003).** Not measured. Originals are shown at full size.
 4. **Offline and drive tests in the app (BETA-004).** An external drive, permissions and a whole offline session are not done.

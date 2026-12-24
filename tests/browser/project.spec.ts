@@ -25,6 +25,13 @@ type Native = {
   chosen: string[];
   links: Record<string, { filename: string; status: string }>;
   checks: number;
+  /** Counted by `checks`: right before it, this photograph is changed. */
+  changes: { check: number; version: string } | null;
+  /** Looks at the photographs wait until this is false. */
+  hold: boolean;
+  /** Exports that were written, or offered and refused. */
+  files: { name: string; bytes: number }[];
+  cancelsFile: boolean;
   copies: string[];
   target: string | null;
   failCopy: number;
@@ -75,6 +82,10 @@ test.beforeEach(async ({ page }) => {
           chosen: [],
           links: {},
           checks: 0,
+          changes: null,
+          hold: false,
+          files: [],
+          cancelsFile: false,
           copies: [],
           target: null,
           failCopy: 0,
@@ -97,6 +108,11 @@ test.beforeEach(async ({ page }) => {
       data: any,
       options: { headers: Record<string, string> },
     ) => {
+      while (
+        command === "check_photos" &&
+        JSON.parse(localStorage.getItem("native")!).hold
+      )
+        await new Promise((resolve) => setTimeout(resolve, 20));
       const state = JSON.parse(localStorage.getItem("native")!) as Native;
       const done = <T>(value: T) => {
         localStorage.setItem("native", JSON.stringify(state));
@@ -177,8 +193,16 @@ test.beforeEach(async ({ page }) => {
         return done({ filename, bytes: 9, fingerprint: `sha-${data.id}` });
       }
       if (command === "remember_photos") return;
+      if (command === "save_file") {
+        const name = decodeURIComponent(options.headers["x-file-name"]);
+        state.files.push({ name, bytes: data.length });
+        return done(!state.cancelsFile);
+      }
       if (command === "check_photos") {
         state.checks++;
+        // Another app changes a photograph right before this look at it.
+        if (state.changes?.check === state.checks)
+          state.links[state.changes.version].status = "changed";
         if (data.forgetOthers)
           for (const id of Object.keys(state.links))
             if (!data.ids.includes(id)) delete state.links[id];
@@ -845,10 +869,126 @@ test("a photo that changes just before export is not exported", async ({
     .getByRole("dialog")
     .getByRole("button", { name: "Export proof" })
     .click();
-  await expect(page.locator(".toast")).toContainText("1 photo is missing");
+  await expect(page.locator(".toast")).toContainText(
+    /Nothing was exported\. Spread \d, photo \d: .+ was changed outside Foliq/,
+  );
   await expect(
     page.getByRole("dialog").getByRole("button", { name: "Export proof" }),
   ).toBeDisabled();
+  expect((await native(page)).files).toEqual([]);
+});
+
+/** The linked album, with the dimensions of the picture the tests show. */
+const openForExport = async (page: Page, photos: Record<string, string>) => {
+  const next = JSON.parse(opened(photos));
+  for (const a of next.project.assets)
+    Object.assign(a, { width: 1600, height: 1067 });
+  await setNative(page, {
+    opens: [{ name: "Album.foliq", text: JSON.stringify(next) }],
+  });
+  await menu(page, "Open project…");
+  await answer(page, "Don’t save");
+  await expect(title(page, "Fixture album")).toBeVisible();
+};
+const openExport = async (page: Page) => {
+  const { checks } = await native(page);
+  await page
+    .getByRole("button", { name: /^Export/ })
+    .first()
+    .click();
+  // Opening the window looks at the photographs once.
+  await expect
+    .poll(async () => (await native(page)).checks)
+    .toBeGreaterThan(checks);
+};
+const exportNow = (page: Page) =>
+  page
+    .getByRole("dialog")
+    .getByRole("button", { name: "Export proof" })
+    .click();
+
+test("a photo that changes while the pages are made stops the export", async ({
+  page,
+}) => {
+  await openForExport(page, allReady);
+  await openExport(page);
+  const { checks } = await native(page);
+  // The first look is right before the pages are made, the second after.
+  await setNative(page, {
+    changes: { check: checks + 2, version: "photo-2-v1" },
+  });
+  await exportNow(page);
+  await expect(page.locator(".toast")).toContainText(/changed outside Foliq/);
+  const state = await native(page);
+  expect(state.checks).toBe(checks + 2);
+  expect(state.files).toEqual([]);
+
+  // Put back, it is exported; giving up in the save window claims nothing.
+  await setNative(page, { changes: null, cancelsFile: true });
+  await setPhoto(page, "photo-2-v1", "ready");
+  await refocus(page);
+  await exportNow(page);
+  await expect.poll(async () => (await native(page)).files.length).toBe(1);
+  await expect(page.locator(".busy-indicator")).toHaveCount(0);
+  await expect(page.locator(".toast")).not.toContainText("proof exported");
+  await setNative(page, { cancelsFile: false });
+  await exportNow(page);
+  await expect(page.locator(".toast")).toContainText("screen proof exported");
+});
+
+test("a missing photo blocks only the spreads it is on", async ({ page }) => {
+  await openForExport(page, { ...allReady, "photo-3-v1": "missing" });
+  const { spreads, assets } = await stored(page);
+  const gone = assets.find((a: any) => a.version === "photo-3-v1").id;
+  const has = (s: any) => s.frames.some((f: any) => f.assetId === gone);
+  const thumbs = page.locator(".spread-thumb");
+  const check = page.locator(".export-check");
+  for (const at of [
+    spreads.findIndex((s: any) => !has(s)),
+    spreads.findIndex(has),
+  ]) {
+    await thumbs.nth(at).click();
+    await openExport(page);
+    await expect(check).toContainText("must be resolved");
+    await page.getByLabel("Export scope").selectOption("current");
+    if (has(spreads[at])) await expect(check).toContainText("must be resolved");
+    else {
+      await expect(check).toContainText("Ready for a screen proof");
+      await exportNow(page);
+      await expect(page.locator(".toast")).toContainText("proof exported");
+      expect((await native(page)).files[0].name).toMatch(/\.jpg$/);
+      continue;
+    }
+    await page.keyboard.press("Escape");
+  }
+});
+
+test("an original with other dimensions is not exported", async ({ page }) => {
+  await openLinked(page, allReady);
+  await openExport(page);
+  await exportNow(page);
+  await expect(page.locator(".toast")).toContainText(
+    /Nothing was exported\. .+ on spread 1 no longer has the same dimensions/,
+  );
+  expect((await native(page)).files).toEqual([]);
+});
+
+test("an export can be stopped and then saves nothing", async ({ page }) => {
+  await openForExport(page, allReady);
+  await openExport(page);
+  for (const stop of [
+    () => page.getByRole("button", { name: "Stop", exact: true }).click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await setNative(page, { hold: true });
+    await exportNow(page);
+    await expect(page.locator(".busy-indicator")).toBeVisible();
+    await stop();
+    await setNative(page, { hold: false });
+    await expect(page.locator(".busy-indicator")).toHaveCount(0);
+    await expect(page.locator(".toast")).toContainText("Export stopped");
+    expect((await native(page)).files).toEqual([]);
+  }
 });
 
 test("a project that contains its originals keeps doing so", async ({

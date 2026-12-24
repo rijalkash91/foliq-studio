@@ -1,6 +1,5 @@
 import { zipSync, strToU8 } from "fflate";
-import type { Project, Spread } from "./model.ts";
-import { preflight } from "./model.ts";
+import type { Finding, Project, Spread } from "./model.ts";
 import { readImage } from "./storage.ts";
 function extendTrimEdges(
   ctx: CanvasRenderingContext2D,
@@ -87,8 +86,17 @@ export async function renderSpread(
     const a = project.assets.find((a) => a.id === f.assetId);
     if (!a || !urls[a.version])
       throw new Error("An original is missing. Reimport it before export.");
-    const image = await readImage(urls[a.version]),
-      c = f.crop;
+    const image = await readImage(urls[a.version]).catch(() => {
+      throw new Error(
+        `Nothing was exported. ${a.filename} on spread ${project.spreads.indexOf(spread) + 1} could not be read.`,
+      );
+    });
+    const c = f.crop;
+    // The crop and the resolution were worked out for these dimensions.
+    if (image.naturalWidth !== a.width || image.naturalHeight !== a.height)
+      throw new Error(
+        `Nothing was exported. ${a.filename} on spread ${project.spreads.indexOf(spread) + 1} no longer has the same dimensions. Refresh it in Retouch.`,
+      );
     ctx.drawImage(
       image,
       c.x * image.naturalWidth,
@@ -130,14 +138,15 @@ export async function albumZip(
   urls: Record<string, string>,
   ppi: number,
   onProgress: (message: string) => void,
-  includeBleed = false,
+  includeBleed: boolean,
+  /** What was found right before the export; without errors. */
+  findings: Finding[],
+  signal: AbortSignal,
 ): Promise<Blob> {
-  const findings = preflight(project, new Set(Object.keys(urls)));
-  if (findings.some((f) => f.level === "error"))
-    throw new Error("Resolve preflight errors before exporting.");
   const files: Record<string, Uint8Array> = {};
   const bleedPixelsPerEdge = includeBleed ? Math.round(project.bleed * ppi) : 0;
   for (let i = 0; i < project.spreads.length; i++) {
+    signal.throwIfAborted();
     onProgress(`Rendering spread ${i + 1} of ${project.spreads.length}…`);
     files[`${String(i + 1).padStart(3, "0")}-${project.spreads[i].side}.jpg`] =
       new Uint8Array(
