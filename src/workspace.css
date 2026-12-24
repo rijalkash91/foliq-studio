@@ -2500,3 +2500,27 @@ select:focus-visible {
 .app .editor-body[data-bottom] .horizontal .asset-tile {
   width: calc(max(74px, var(--bottom-size) - 87px) * 0.82);
 }
+/* The spreads beside the open one show a little at the sides. */
+.app .spread-peek {
+  position: absolute;
+  top: 50%;
+  padding: 0;
+  overflow: hidden;
+  background: none;
+  border: 0;
+  border-radius: 1px;
+  opacity: 0.35;
+  cursor: pointer;
+  translate: 0 -50%;
+}
+.app .spread-peek:hover {
+  opacity: 0.75;
+}
+.app .spread-peek .album-canvas {
+  height: 100%;
+  pointer-events: none;
+}
+/* Room for them when the width decides the size of the paper. */
+.app.workspace-studio:not(.is-preview) .canvas-wrap {
+  padding-inline: 38px;
+}

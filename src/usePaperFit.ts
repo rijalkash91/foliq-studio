@@ -38,5 +38,5 @@ export function usePaperFit(aspectRatio: number) {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element, aspectRatio]);
-  return { ref, size };
+  return { ref, size, element };
 }

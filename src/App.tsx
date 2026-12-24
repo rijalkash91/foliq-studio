@@ -128,6 +128,7 @@ import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
 import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
+import { peekGap, useSlide } from "./useSlide";
 import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
@@ -382,7 +383,7 @@ function AlbumCanvas({
   };
   return (
     <div
-      className={`album-canvas ${interactive ? "interactive" : ""}`}
+      className={`album-canvas ${interactive ? "interactive" : ""} ${paperSize ? "active-paper" : ""}`}
       data-testid={paperSize ? "active-paper" : undefined}
       style={{
         aspectRatio: `${project.pageWidth * 2}/${project.pageHeight}`,
@@ -2537,6 +2538,12 @@ export default function App() {
     </button>
   );
   const panels = usePanels(workspace);
+  const activeIndex = project.spreads.findIndex((s) => s.id === active?.id);
+  useSlide(
+    paperFit.element,
+    project.spreads.map((s) => s.id),
+    active?.id,
+  );
   const assetPanel = (
     <section
       ref={library}
@@ -3103,6 +3110,45 @@ export default function App() {
                         </button>
                       </div>
                     )}
+                    {!!paperFit.size.width &&
+                      !preview &&
+                      workspace !== "focus" &&
+                      ([-1, 1] as const).map((side) => {
+                        const s = project.spreads[activeIndex + side];
+                        const { width, height } = paperFit.size;
+                        return (
+                          s && (
+                            // The arrows above do the same, so this is for the
+                            // pointer only.
+                            <button
+                              key={side}
+                              className="spread-peek"
+                              tabIndex={-1}
+                              aria-hidden
+                              title={
+                                side < 0 ? "Previous spread" : "Next spread"
+                              }
+                              style={{
+                                width,
+                                height,
+                                left: `calc(50% + ${(side - 0.5) * width + side * peekGap}px)`,
+                              }}
+                              onClick={() => navigate(s.id)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                              }}
+                            >
+                              <AlbumCanvas
+                                project={project}
+                                spread={s}
+                                urls={urls}
+                                photos={photos}
+                              />
+                            </button>
+                          )
+                        );
+                      })}
                   </div>
                   {workspace === "focus" && (
                     <>

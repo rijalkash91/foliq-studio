@@ -62,6 +62,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## W4 The spreads beside the open one
+
+From the owner's list of 24 December 2026; the spec has no task ID for it.
+
+- In Essentials and Studio the previous and the next spread show a little at the sides of the open one. A click opens them. Preview and Focus show one spread, as before.
+- Going to a spread beside the open one slides (`src/useSlide.ts`), also with the arrows; further away it changes at once. macOS **Reduce motion** turns the movement off, and so do the browser tests.
+- They are for the pointer only: hidden from screen readers and Tab, because the arrows above the spread do the same. Photos cannot be dropped on them.
+- They come after the open spread in the page, so the first photo found is still one of the open spread.
+
 ## W3 Panels with a size of their own
 
 From the owner's list of 24 December 2026; the spec has no task ID for it.

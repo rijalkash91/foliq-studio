@@ -7,6 +7,8 @@ export default defineConfig({
     viewport: { width: 1440, height: 900 },
     browserName: "chromium",
     channel: "chrome",
+    // Spreads then change at once; peek.spec.ts checks the movement.
+    contextOptions: { reducedMotion: "reduce" },
   },
   webServer: {
     command: "npm run dev",

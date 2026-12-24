@@ -75,7 +75,7 @@ test("opens an offline demo and switches workspaces without changing the documen
 test("recovers an edited crop after reload and keeps durable undo/redo", async ({
   page,
 }) => {
-  await page.locator(".canvas-stage .photo-frame").first().click();
+  await page.locator(".active-paper .photo-frame").first().click();
   await page.getByLabel("Crop zoom").fill("2");
   await saved(page);
   const crop = (await snapshot(page)).project.spreads[1].frames[0].crop;
@@ -535,7 +535,7 @@ test("Select All follows the Unused filter and leaves the canvas, dialogs and ot
   await expect(chosen(page)).toHaveCount(1);
 });
 
-const frames = (page: Page) => page.locator(".canvas-stage .photo-frame");
+const frames = (page: Page) => page.locator(".active-paper .photo-frame");
 test("Delete and Backspace take only the selected photo off the spread, with exact undo", async ({
   page,
 }) => {
