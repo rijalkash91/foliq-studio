@@ -393,8 +393,14 @@ select:focus-visible {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  grid-template-columns: clamp(230px, 18.75vw, 300px) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) clamp(150px, 19.5556vh, 196px);
+  grid-template-columns: var(--left-size, clamp(230px, 18.75vw, 300px)) minmax(
+      0,
+      1fr
+    );
+  grid-template-rows: minmax(0, 1fr) var(
+      --bottom-size,
+      clamp(150px, 19.5556vh, 196px)
+    );
   grid-template-areas: "photos canvas" "photos spreads";
 }
 .app .asset-panel {
@@ -946,12 +952,13 @@ select:focus-visible {
 }
 /* Studio: one vertical spread browser and one horizontal photo tray. */
 .app.workspace-studio .editor-body {
-  grid-template-columns: clamp(170px, 13.5vw, 216px) minmax(0, 1fr) clamp(
-      224px,
-      17.5vw,
-      280px
+  grid-template-columns:
+    var(--left-size, clamp(170px, 13.5vw, 216px)) minmax(0, 1fr)
+    clamp(224px, 17.5vw, 280px);
+  grid-template-rows: minmax(0, 1fr) var(
+      --bottom-size,
+      clamp(184px, 23.3333vh, 234px)
     );
-  grid-template-rows: minmax(0, 1fr) clamp(184px, 23.3333vh, 234px);
   grid-template-areas: "spreads canvas inspector" "spreads photos inspector";
 }
 .app.workspace-studio .canvas-wrap {
@@ -1785,10 +1792,10 @@ select:focus-visible {
     display: none;
   }
   .app .editor-body {
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: var(--left-size, 200px) minmax(0, 1fr);
   }
   .app.workspace-studio .editor-body {
-    grid-template-columns: 150px minmax(0, 1fr) 205px;
+    grid-template-columns: var(--left-size, 150px) minmax(0, 1fr) 205px;
   }
   .app .stage-tools {
     gap: 3px;
@@ -2033,10 +2040,10 @@ select:focus-visible {
 /* Exact base panel tracks; the paper itself is always measured, never fixed. */
 @media (min-width: 1321px) and (max-width: 1499px) {
   .app .editor-body {
-    grid-template-columns: 270px minmax(0, 1fr);
+    grid-template-columns: var(--left-size, 270px) minmax(0, 1fr);
   }
   .app.workspace-studio .editor-body {
-    grid-template-columns: 194px minmax(0, 1fr) 252px;
+    grid-template-columns: var(--left-size, 194px) minmax(0, 1fr) 252px;
   }
   .app.workspace-focus .editor-body {
     grid-template-columns: minmax(0, 1fr);
@@ -2054,7 +2061,10 @@ select:focus-visible {
   }
 }
 .app.workspace-studio.inspector-collapsed .editor-body {
-  grid-template-columns: clamp(170px, 13.5vw, 216px) minmax(0, 1fr);
+  grid-template-columns: var(--left-size, clamp(170px, 13.5vw, 216px)) minmax(
+      0,
+      1fr
+    );
   grid-template-areas: "spreads canvas" "spreads photos";
 }
 .app .inspector-layouts {
@@ -2432,4 +2442,61 @@ select:focus-visible {
 .sort-menu small {
   color: var(--muted);
   font-size: 11px;
+}
+/* The edges of the panels: nothing shows until the pointer is there. */
+.panel-handle {
+  position: relative;
+  z-index: 5;
+  touch-action: none;
+}
+.panel-handle.left {
+  z-index: 6;
+  grid-area: 1 / 1 / -1 / 2;
+  justify-self: end;
+  width: 9px;
+  margin-right: -7px;
+  cursor: col-resize;
+}
+.panel-handle.bottom {
+  grid-area: 2 / 2 / 3 / 3;
+  align-self: start;
+  height: 9px;
+  margin-top: -6px;
+  cursor: row-resize;
+}
+.panel-handle::after {
+  position: absolute;
+  inset: 0 6px 0 1px;
+  content: "";
+}
+.panel-handle.bottom::after {
+  inset: 6px 0 1px;
+}
+.panel-handle:focus {
+  outline: none;
+}
+.panel-handle:hover::after,
+.panel-handle.dragging::after,
+.panel-handle:focus-visible::after {
+  background: #9bd13a;
+}
+.app.is-preview .panel-handle,
+.dragging-photo .panel-handle {
+  display: none;
+}
+/* What is in a panel with a size of its own uses the room. */
+.app .editor-body[data-left] .asset-panel:not(.horizontal) .photo-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(105px, 50% - 4px), 1fr));
+}
+.app:not(.workspace-studio) .editor-body[data-bottom] .spread-thumb {
+  width: max(
+    clamp(128px, 9.625vw, 154px),
+    (var(--bottom-size) - 122px) * var(--spread-ratio) + 8px
+  );
+}
+.app .editor-body[data-bottom] .horizontal .asset-image {
+  height: max(74px, var(--bottom-size) - 87px);
+}
+.app .editor-body[data-bottom] .horizontal .asset-tile {
+  width: calc(max(74px, var(--bottom-size) - 87px) * 0.82);
 }

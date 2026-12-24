@@ -7,7 +7,7 @@ import {
   useState,
   useMemo,
 } from "react";
-import type { PointerEvent, ReactNode } from "react";
+import type { CSSProperties, PointerEvent, ReactNode } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -127,6 +127,7 @@ import type { Captured } from "./exif.ts";
 import { readingOrder, sortSpreads } from "./sort.ts";
 import type { SortBy } from "./sort.ts";
 import { moveItems } from "./order.ts";
+import { usePanels } from "./panels";
 import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapPhotos } from "./swap";
@@ -2535,6 +2536,7 @@ export default function App() {
       <Plus size={17} /> Add to spread
     </button>
   );
+  const panels = usePanels(workspace);
   const assetPanel = (
     <section
       ref={library}
@@ -2944,8 +2946,30 @@ export default function App() {
         </header>
         {view === "editor" && (
           <>
-            <div className="editor-body">
+            <div
+              className="editor-body"
+              {...panels.tracks}
+              style={
+                {
+                  ...panels.tracks.style,
+                  "--spread-ratio":
+                    (project.pageWidth * 2) / project.pageHeight,
+                } as CSSProperties
+              }
+            >
               {assetPanel}
+              {panels.handle(
+                "left",
+                workspace === "studio"
+                  ? "Width of the spreads"
+                  : "Width of the photos",
+              )}
+              {panels.handle(
+                "bottom",
+                workspace === "studio"
+                  ? "Height of the photos"
+                  : "Height of the spreads",
+              )}
               <div className="canvas-column">
                 <div className="canvas-stage" tabIndex={0}>
                   <div className="canvas-caption">

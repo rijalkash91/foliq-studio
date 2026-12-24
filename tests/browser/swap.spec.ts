@@ -385,10 +385,13 @@ test("the spread panel scrolls while a photo is held at its end", async ({
   await take(page, a.id);
   await page.mouse.move(box.x + box.width - 12, box.y + 40, { steps: 6 });
   await expect
-    .poll(() =>
-      list.evaluate(
-        (el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2,
-      ),
+    .poll(
+      () =>
+        list.evaluate(
+          (el) => el.scrollLeft + el.clientWidth >= el.scrollWidth - 2,
+        ),
+      // About four seconds for this many spreads, more on a busy computer.
+      { timeout: 15000 },
     )
     .toBe(true);
   const last = page.locator(".spread-thumb").last();

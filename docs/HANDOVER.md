@@ -62,6 +62,15 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
+## W3 Panels with a size of their own
+
+From the owner's list of 24 December 2026; the spec has no task ID for it.
+
+- The edge of the left panel and the top edge of the bottom panel are dragged (`src/panels.tsx`). Nothing shows until the pointer is on an edge. A double click brings the usual size back; with the keyboard, Tab to an edge and use the arrow keys.
+- Essentials and Studio each remember their own sizes, on this Mac (`foliq-panels` in local storage), not in the project. Without a size of its own a panel follows the window as before.
+- The spread keeps its room: the style sheet limits the sizes again when the window becomes smaller.
+- The pictures use the room: more photos beside each other at the left, larger spreads or photos at the bottom.
+
 ## W2 Add a spread between two others
 
 From the owner's list of 24 December 2026; the spec has no task ID for it.
