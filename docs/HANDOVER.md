@@ -14,6 +14,10 @@ Updated: 24 December 2026
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
 
+## Quiet controls on a photo
+
+A selected photo has a line of one pixel and a small dot in each corner. The round grip shows only while the pointer is over the photo, and a short bar only on the side below it. The areas that can be dragged are wider than what shows (sides 7, corners 16, grip 34 pixels).
+
 ## BETA-002 Export for print
 
 The header has one **Export** menu: **Export for Print** (Mac app only) and **Export for Proof**, which is the watermarked proof as before. The CSV stays in Retouch.

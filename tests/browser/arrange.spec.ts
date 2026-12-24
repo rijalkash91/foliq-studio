@@ -199,3 +199,36 @@ test("nothing can be resized in Preview or on a locked spread", async ({
   await page.getByRole("button", { name: "Preview", exact: true }).click();
   await expect(edges).toHaveCount(0);
 });
+
+test("the controls on a photo show only while they are of use", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const photo = page.locator(".active-paper .photo-frame").first();
+  const shown = (name: string) =>
+    photo
+      .locator(name)
+      .evaluate((el) =>
+        Number(
+          getComputedStyle(el, el.matches(".photo-grip") ? null : "::after")
+            .opacity,
+        ),
+      );
+  const controls = async () => [
+    await shown(".photo-grip"),
+    await shown(".frame-edge.se"),
+    await shown(".frame-edge.e"),
+  ];
+  const b = (await photo.boundingBox())!;
+  const middle = [b.x + b.width / 2, b.y + b.height / 2] as const;
+  await page.mouse.move(5, 500);
+  await expect.poll(controls).toEqual([0, 0, 0]);
+  await page.mouse.move(...middle);
+  await expect.poll(controls).toEqual([1, 0, 0]);
+  await page.mouse.click(...middle);
+  await expect.poll(controls).toEqual([1, 1, 0]);
+  await page.mouse.move(b.x + b.width - 3, middle[1]);
+  await expect.poll(controls).toEqual([1, 1, 1]);
+  await page.mouse.move(5, 500);
+  await expect.poll(controls).toEqual([0, 1, 0]);
+});

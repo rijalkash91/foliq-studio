@@ -576,7 +576,7 @@ function AlbumCanvas({
                 }}
                 onClick={() => onSelect?.(f.id)}
               >
-                <Move size={15} />
+                <Move size={12} />
               </span>
             )}
             {interactive &&

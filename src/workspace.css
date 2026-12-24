@@ -536,7 +536,9 @@ select:focus-visible {
   border-radius: 1px;
 }
 .photo-frame.selected {
-  outline-color: #79ab3e;
+  outline: 1px solid #79ab3e;
+  outline-offset: 0;
+  box-shadow: none;
 }
 .app .canvas-empty {
   font-size: 16px;
@@ -996,7 +998,7 @@ select:focus-visible {
 .app .spread-thumb.drop-target > div,
 .album-canvas.drop-target,
 .photo-frame.drop-target {
-  outline: 3px solid #9bd13a;
+  outline: 2px solid #9bd13a;
   outline-offset: -1px;
 }
 .photo-frame.drop-target {
@@ -1105,32 +1107,39 @@ select:focus-visible {
   opacity: 0.12;
   pointer-events: none;
 }
+/* Small and glassy. It is there only while the pointer is over the photo. */
 .photo-grip {
   position: absolute;
-  top: 6px;
-  left: 6px;
+  top: 12px;
+  left: 12px;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   color: #fff;
-  background: #12241bd9;
-  border: 1px solid #ffffff66;
-  border-radius: 7px;
+  background: #1c1c1e80;
+  border-radius: 50%;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   cursor: move;
   user-select: none;
   -webkit-user-select: none;
   opacity: 0;
+  transition: opacity 0.15s;
   touch-action: none;
 }
+/* Easier to hit than it looks. */
+.photo-grip::before {
+  position: absolute;
+  inset: -6px;
+  content: "";
+}
 .photo-frame:hover .photo-grip,
-.photo-frame:focus-visible .photo-grip,
-.photo-frame.selected .photo-grip {
+.photo-frame:focus-visible .photo-grip {
   opacity: 1;
 }
 .photo-grip:hover {
-  color: #193f2b;
-  background: #c4f962;
+  background: #1c1c1ecc;
 }
 .dragging-photo .photo-frame .photo-grip {
   opacity: 0;
@@ -2525,7 +2534,11 @@ select:focus-visible {
 .app.workspace-studio:not(.is-preview) .canvas-wrap {
   padding-inline: 38px;
 }
-/* Sides and corners of a frame. Corners show with the photo, sides on their own. */
+/*
+ * Sides and corners of a frame. What can be dragged is wider than what shows:
+ * a dot in each corner of the selected photo, a short bar on a side below the
+ * pointer.
+ */
 .frame-edge {
   position: absolute;
   z-index: 2;
@@ -2561,53 +2574,63 @@ select:focus-visible {
 .frame-edge.ne,
 .frame-edge.sw,
 .frame-edge.se {
-  width: 13px;
-  height: 13px;
-  border: 0 solid #fff;
-  opacity: 0;
-  filter: drop-shadow(0 0 1px #000a);
+  width: 16px;
+  height: 16px;
 }
 .frame-edge.nw {
   top: 0;
   left: 0;
   cursor: nwse-resize;
-  border-width: 3px 0 0 3px;
 }
 .frame-edge.ne {
   top: 0;
   right: 0;
   cursor: nesw-resize;
-  border-width: 3px 3px 0 0;
 }
 .frame-edge.sw {
   bottom: 0;
   left: 0;
   cursor: nesw-resize;
-  border-width: 0 0 3px 3px;
 }
 .frame-edge.se {
   right: 0;
   bottom: 0;
   cursor: nwse-resize;
-  border-width: 0 3px 3px 0;
 }
-.photo-frame:hover .frame-edge,
-.photo-frame.selected .frame-edge {
+.frame-edge::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  content: "";
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 0 2px #0008;
+  opacity: 0;
+  transition: opacity 0.15s;
+  translate: -50% -50%;
+}
+.frame-edge.n::after,
+.frame-edge.s::after {
+  width: 24px;
+  height: 3px;
+}
+.frame-edge.w::after,
+.frame-edge.e::after {
+  width: 3px;
+  height: 24px;
+}
+.photo-frame.selected .frame-edge:is(.nw, .ne, .sw, .se)::after,
+.frame-edge:hover::after {
   opacity: 1;
-}
-.frame-edge.n:hover,
-.frame-edge.s:hover,
-.frame-edge.w:hover,
-.frame-edge.e:hover {
-  background: #9bd13a99;
 }
 .dragging-photo .frame-edge {
   display: none;
 }
 .photo-frame.arranging {
   z-index: 5;
-  outline: 2px solid #9bd13a;
-  outline-offset: 0;
+  outline: 1px solid #9bd13a;
 }
 .dragging-photo:has(.placing) .drag-ghost {
   display: none;
