@@ -1,6 +1,6 @@
 # Development handover
 
-Updated: 24 December 2026
+Updated: 25 December 2026
 
 ## State
 
@@ -9,6 +9,30 @@ Updated: 24 December 2026
 - V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, and Auto design uses it. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
 - The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 and BETA-002 are done in the code; next is BETA-003, when the owner says so.
+
+## Interaction spec, P0 (INT-000 audit)
+
+The owner's "Editor Interaction Master Spec" of 25 December is the current work order: P0 rows only, one commit for each task. It was written against `ebc9efa`; this table is about `2b978e9`. "Test" names the browser test that covers the row. Nothing here says that a real trackpad was tried.
+
+Decided by the owner on 25 December: a click in the Photos panel selects one photo as in Finder; a click in the Storyboard selects and a double click or Enter opens; Delete asks first when photos are placed on spreads; the canvas zooms with a pinch or Command and the wheel, and swipes turn spreads only at Fit. Our own choices, as the spec recommends: a marquee takes what it touches, and moving several placed photos is refused as a whole when they do not fit.
+
+| Rows                                  | State at `2b978e9`                                                                                                         | Task           |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| 01-05, 09-11 selection                | Three separate selections; one photo on the spread; library toggles; no Shift range there; Storyboard opens at a click     | INT-001A       |
+| 06-08 marquee                         | Missing                                                                                                                    | INT-001B       |
+| 12-14, 16 drag, 42, 43, 44, 47        | There (swap, turn, order, panels, navigation, project specs)                                                               | Keep           |
+| 15 several placed photos              | Missing                                                                                                                    | INT-002B       |
+| 16 Storyboard order                   | One card, own code                                                                                                         | INT-002B       |
+| 18, 20, 21 gesture ends               | There for photos and spreads; crop has no Escape                                                                           | INT-003A       |
+| 19 files from Finder                  | Done after the spec was written (`c3fcc5a`, drop spec)                                                                     | Keep           |
+| 22-25, 28-30 commands                 | Delete done for one photo, the library and spreads; duplicate and lock for one card; menu only on photos and the end pages | INT-002A       |
+| 31 undo                               | There; selection is not checked against the album after an undo                                                            | INT-001A       |
+| 32, 33 transform and crop             | There (arrange, swap specs)                                                                                                | Keep           |
+| 36 nudge                              | There; held keys make a step each                                                                                          | INT-003A       |
+| 38 zoom                               | Missing, only Fit                                                                                                          | INT-003B       |
+| 45, 46 shortcuts                      | One handler and one list in `App.tsx`, not linked                                                                          | INT-002A       |
+| 49, 50 messages, focus                | Mostly there                                                                                                               | With each task |
+| 17, 26, 34, 35, 37, 39, 40, 48 and P2 | Not now                                                                                                                    | -              |
 
 ## Panels fit their contents
 
