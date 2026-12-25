@@ -10,7 +10,10 @@ async function selectAll(page: Page) {
   const thumbs = page.locator(".spread-thumb");
   await thumbs.nth(1).click();
   await page.locator(".asset-tile").nth(0).click();
-  await page.locator(".asset-tile").nth(1).click();
+  await page
+    .locator(".asset-tile")
+    .nth(1)
+    .click({ modifiers: ["ControlOrMeta"] });
   await thumbs.nth(3).click({ modifiers: ["Shift"] });
   await page.locator(".album-canvas.interactive .photo-frame").first().click();
   await expectSelected(page, true);
@@ -104,6 +107,7 @@ test("controls, menus and drags keep the selection", async ({ page }) => {
   await page.locator(".album-canvas.interactive .photo-frame").first().click();
   await page.evaluate(() => (document.activeElement as HTMLElement).blur());
   await page.keyboard.press("ControlOrMeta+a");
-  await expect(photos(page)).toHaveCount(8);
+  await expect(frame(page)).toHaveCount(3);
+  await expect(photos(page)).toHaveCount(2);
   await expect(spreads(page)).toHaveCount(0);
 });

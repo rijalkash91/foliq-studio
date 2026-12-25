@@ -49,8 +49,8 @@ test("a storyboard card is dragged with the pointer, and still opens", async ({
   await cards.nth(2).locator(".story-preview").dragTo(cards.nth(0));
   const [a, b, c, ...rest] = before;
   expect(await ids()).toEqual([c, a, b, ...rest]);
-  // The drag itself opened nothing; a click does.
+  // The drag itself opened nothing; a double click does.
   await expect(page.locator(".storyboard-grid")).toBeVisible();
-  await cards.nth(1).locator(".story-preview").click();
+  await cards.nth(1).locator(".story-preview").dblclick();
   await expect(page.locator(".canvas-stage")).toBeVisible();
 });

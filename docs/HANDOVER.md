@@ -34,6 +34,17 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 | 49, 50 messages, focus                | Mostly there                                                                                                               | With each task |
 | 17, 26, 34, 35, 37, 39, 40, 48 and P2 | Not now                                                                                                                    | -              |
 
+### INT-001A Unified selection (done)
+
+- `src/selection.ts` holds the rules without React: `pickFor` (which click it is), `pick` (click, Command, Shift range with a fixed anchor) and `beside` (arrow keys in a grid). Control is no toggle on a Mac, it asks for the menu.
+- `region` in `App.tsx` is what was pressed last (library, canvas, spreads, storyboard). It replaces `usedSpreads` and `usedLibrary`. Command+A, Delete and the arrows go by the focus first, and by `region` when no control has it, as in the Mac app.
+- Photos on the spread: `selectedFrames`. The last one is `selectedFrame`, which the inspector, crop, transform and the keys for one photo work on. With several, Essentials keeps Photo settings closed, and moving with the keys asks for one photo.
+- Photos panel: click selects one, Command and Shift as in Finder, arrows and Shift+arrows once something is selected. After Escape the arrows open spreads again. Selected photos that a search hides stay selected and counted.
+- Storyboard: the same selection as the Spreads panel, so the open spread is always part of it. Double click or Enter opens. Command+A, Command+D, Escape, Delete and the arrows work.
+- Delete on spreads needs a spread that was picked by a click or a key (`pickedSpread`), not only opened; Escape ends that.
+- After every change of the album the selection drops what is gone.
+- Tests: `tests/selection.test.ts`, `tests/browser/select.spec.ts`. The whole browser suite runs in about two minutes with `npx playwright test --fully-parallel --workers=5`.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.

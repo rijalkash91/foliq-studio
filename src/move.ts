@@ -43,7 +43,7 @@ export function removePhoto(
 }
 
 /** The same for all photos of the spread that do not stay. */
-function keepPhotos(
+export function keepPhotos(
   spread: Spread,
   project: Project,
   stays: (frame: Frame) => boolean,

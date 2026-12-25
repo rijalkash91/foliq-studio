@@ -30,7 +30,9 @@ for (const [name, key] of [
     // A photo on the spread stays selected; the panel was used last.
     await page.locator(".active-paper .photo-frame").first().click();
     await tiles(page).nth(2).click();
-    await tiles(page).nth(3).click();
+    await tiles(page)
+      .nth(3)
+      .click({ modifiers: ["ControlOrMeta"] });
     // The Mac app puts the focus on no control at all.
     if (key === "Backspace") await blur(page);
     const all = await page.locator(".spread-thumb .photo-frame").count();
@@ -78,7 +80,9 @@ for (const name of ["Essentials", "Studio"])
 test("Delete keeps hidden photos, and what is locked", async ({ page }) => {
   await choose(page, "Studio");
   await tiles(page).nth(0).click();
-  await tiles(page).nth(1).click();
+  await tiles(page)
+    .nth(1)
+    .click({ modifiers: ["ControlOrMeta"] });
   const search = page.getByLabel("Search photos").filter({ visible: true });
   await search.fill("0002");
   await expect(tiles(page)).toHaveCount(1);

@@ -511,12 +511,14 @@ test("Escape, Select All and Delete work right after switching workspace, and ke
   await page.waitForTimeout(900);
   expect(await snapshot(page)).toEqual(before);
 
+  // The canvas was used last, also after the workspace menu.
   await choose(page, "Essentials");
-  await page.keyboard.press("ControlOrMeta+a");
-  await expect(chosen).toHaveCount(8);
   const count = await paper.locator(".photo-frame").count();
+  await page.keyboard.press("ControlOrMeta+a");
+  await expect(paper.locator(".photo-frame.selected")).toHaveCount(count);
+  await expect(chosen).toHaveCount(0);
   await page.keyboard.press("Delete");
-  await expect(paper.locator(".photo-frame")).toHaveCount(count - 1);
+  await expect(paper.locator(".photo-frame")).toHaveCount(0);
 });
 
 test("Help lists the shortcuts of this version", async ({ page }) => {
@@ -543,7 +545,7 @@ for (const name of ["Essentials", "Studio"])
 
     // The button adds all selected photos, as one step.
     await tiles.nth(3).click();
-    await tiles.nth(4).click();
+    await tiles.nth(4).click({ modifiers: ["ControlOrMeta"] });
     await add.click();
     await expect(thumbs.nth(1).locator(".photo-frame")).toHaveCount(second + 2);
     await expect(add).toHaveCount(0);
@@ -553,7 +555,7 @@ for (const name of ["Essentials", "Studio"])
 
     // A dragged photo takes the other selected ones along, and the spread opens.
     await tiles.nth(5).click();
-    await tiles.nth(6).click();
+    await tiles.nth(6).click({ modifiers: ["ControlOrMeta"] });
     await tiles.nth(5).dragTo(thumbs.nth(2));
     await expect(thumbs.nth(2).locator(".photo-frame")).toHaveCount(third + 2);
     await expect(thumbs.nth(2)).toHaveAttribute("aria-current", "true");

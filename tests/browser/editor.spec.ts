@@ -572,7 +572,9 @@ test("Delete does nothing without a selected photo, or in fields, dialogs, previ
   await frames(page).first().click();
   // Nothing is selected in the library, which is what was used last.
   await tiles(page).first().click();
-  await tiles(page).first().click();
+  await tiles(page)
+    .first()
+    .click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Delete");
   const search = page.getByLabel("Search photos").filter({ visible: true });
   await search.fill("ab");
@@ -705,7 +707,10 @@ test("changing a full spread to an opening page keeps its first photo, with exac
   await first.click();
   await choose(/^Full spread/);
   await page.locator(".asset-tile").nth(1).click();
-  await page.locator(".asset-tile").nth(2).click();
+  await page
+    .locator(".asset-tile")
+    .nth(2)
+    .click({ modifiers: ["ControlOrMeta"] });
   await page.getByRole("button", { name: /Add to spread/ }).click();
   await expect(first.locator(".photo-frame")).toHaveCount(3);
   await expect(page.locator(".save-status")).toHaveText("All changes saved");
@@ -771,7 +776,10 @@ test("a second Auto design continues on the last spread", async ({ page }) => {
   const before = await counts();
   const design = async (tiles: number[]) => {
     for (const tile of tiles)
-      await page.locator(".asset-tile").nth(tile).click();
+      await page
+        .locator(".asset-tile")
+        .nth(tile)
+        .click({ modifiers: ["ControlOrMeta"] });
     await dock.getByRole("button", { name: "Auto design" }).click();
   };
   await design([0]);

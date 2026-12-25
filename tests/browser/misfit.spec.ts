@@ -41,7 +41,9 @@ test.beforeEach(async ({ page }) => {
   wide = assets.filter((a: any) => a.width > a.height * 1.1);
   tall = assets.filter((a: any) => a.width < a.height * 0.9);
   for (const a of [wide[0], tall[0], wide[1]])
-    await page.locator(".asset-tile", { hasText: a.filename }).click();
+    await page
+      .locator(".asset-tile", { hasText: a.filename })
+      .click({ modifiers: ["ControlOrMeta"] });
   await page.getByRole("button", { name: "New spread" }).click();
   await page.getByRole("button", { name: "All layouts", exact: true }).click();
   await page.locator(".layout-choice").first().click();

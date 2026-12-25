@@ -540,6 +540,10 @@ select:focus-visible {
   outline-offset: 0;
   box-shadow: none;
 }
+/* Of several, the one that the inspector shows has the stronger line. */
+.album-canvas:has(.photo-frame.also) .photo-frame.selected:not(.also) {
+  outline-width: 2px;
+}
 .app .canvas-empty {
   font-size: 16px;
   color: #627d68;
@@ -1007,6 +1011,14 @@ select:focus-visible {
   padding: 0 12px;
 }
 .app .spread-thumb.drop-target > div,
+.app .story-card.active,
+.app .story-card.chosen {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green);
+}
+.app .story-card.chosen .story-card-info {
+  background: var(--tint);
+}
 .app .story-card.drop-target,
 .album-canvas.drop-target,
 .photo-frame.drop-target {
