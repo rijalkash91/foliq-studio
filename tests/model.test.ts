@@ -206,3 +206,16 @@ test("a full spread keeps only its first photo as an opening or closing page", (
   );
   assert.deepEqual(spread, before);
 });
+
+test("changes that join are one undo step, and a new one clears Redo", () => {
+  const p = blankProject("One");
+  let s = revise({ project: p, past: [], future: [] }, { ...p, name: "Two" });
+  s = revise(s, { ...s.project, name: "Three" }, true);
+  s = revise(s, { ...s.project, name: "Four" }, true);
+  assert.equal(s.past.length, 1);
+  assert.equal(s.project.revision, p.revision + 3);
+  const back = undo(s);
+  assert.equal(back.project.name, "One");
+  assert.equal(redo(back).project.name, "Four");
+  assert.deepEqual(revise(back, back.project).future, []);
+});

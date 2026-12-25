@@ -72,6 +72,12 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - The storyboard uses the same rules as the Spreads panel (`dropSpread`, `movedSpreads`): chosen cards go together, a line shows the gap, and Option+Shift+arrows move them. A card now goes in front of or behind the one below the pointer, by its half; before, it always took that card's place.
 - Tests: `tests/move.test.ts`, `turn.spec.ts`, `drop.spec.ts`.
 
+### INT-003A Ends of gestures, and one step for one change (done)
+
+- `follow` in `src/gesture.ts` follows a pressed pointer for moving, resizing and cropping: Escape, a lost pointer and another window end it, and nothing changes. Before, a crop with Option could not be cancelled. Dragging photos and the marquee end in the same ways in their own files.
+- `change` in `App.tsx` takes a kind. Changes of the same kind less than 0.8 seconds apart are one undo step: the zoom slider, the name and color of a spread, and a held Option+Shift+arrow. Before, one pull of the slider filled the whole history of 50 steps.
+- Tests: `tests/browser/gesture.spec.ts`, `tests/model.test.ts`.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.

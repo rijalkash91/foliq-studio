@@ -478,14 +478,21 @@ export function retouchCsv(project: Project): string {
   );
   return rows.map((r) => r.map(csvCell).join(",")).join("\r\n");
 }
-export function revise(snapshot: Snapshot, project: Project): Snapshot {
+/** With `joins` the change belongs to the last undo step. */
+export function revise(
+  snapshot: Snapshot,
+  project: Project,
+  joins = false,
+): Snapshot {
   return {
     project: {
       ...project,
       revision: snapshot.project.revision + 1,
       updatedAt: new Date().toISOString(),
     },
-    past: [...snapshot.past, snapshot.project].slice(-50),
+    past: joins
+      ? snapshot.past
+      : [...snapshot.past, snapshot.project].slice(-50),
     future: [],
   };
 }

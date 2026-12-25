@@ -167,6 +167,7 @@ import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
 import { cardGapAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import type { DropPlace } from "./photodrag";
+import { follow } from "./gesture";
 import { keepPhotos, movePhotos, refusal, removeAssets } from "./move";
 import { clearSpreads, duplicateSpreads, lockSpreads } from "./batch";
 import ContextMenu from "./ContextMenu";
@@ -420,17 +421,14 @@ function AlbumCanvas({
   onArrange?: (id: string, rect: Rect) => void;
   paperSize?: { width: number; height: number };
 }) {
-  const drag = useRef<{
-    id: string;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    crop: Crop;
-  } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const stopArrange = useRef<(() => void) | null>(null);
-  useEffect(() => () => stopArrange.current?.(), []);
+  /** Ends a crop or a move that is under way. */
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  const endDraft = () => {
+    stop.current = null;
+    setDraft(null);
+  };
   /** Drags a frame, or only a side or a corner of it. */
   const startArrange = (
     event: PointerEvent<HTMLElement>,
@@ -440,7 +438,6 @@ function AlbumCanvas({
     event.stopPropagation();
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture(event.pointerId);
     const paper = event.currentTarget
       .closest(".album-canvas")!
       .getBoundingClientRect();
@@ -479,28 +476,11 @@ function AlbumCanvas({
             : frame.crop,
       });
     };
-    const end = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("keydown", key, true);
-      stopArrange.current = null;
-      setDraft(null);
-    };
-    const up = () => {
-      const done = rect;
-      end();
-      if (done) onArrange?.(frame.id, done);
-    };
-    const key = (e: KeyboardEvent) => {
-      e.stopPropagation();
-      if (e.key === "Escape") end();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("keydown", key, true);
-    stopArrange.current = end;
+    stop.current = follow(event, {
+      move,
+      done: () => rect && onArrange?.(frame.id, rect),
+      end: endDraft,
+    });
   };
   const press = useRef({ id: "", at: 0, x: 0, y: 0, second: false });
   const pointerDown = (event: PointerEvent<HTMLDivElement>, frame: Frame) => {
@@ -539,63 +519,36 @@ function AlbumCanvas({
       return;
     }
     onSelect?.(frame.id);
-    const rect = event.currentTarget.getBoundingClientRect();
-    drag.current = {
-      id: frame.id,
-      x: event.clientX,
-      y: event.clientY,
-      width: rect.width,
-      height: rect.height,
-      crop: frame.crop,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    const box = event.currentTarget.getBoundingClientRect(),
+      from = { x: event.clientX, y: event.clientY },
+      c = frame.crop;
+    const cropAt = (e: { clientX: number; clientY: number }) => ({
+      ...c,
+      x: clamp(
+        c.x - ((e.clientX - from.x) / box.width) * c.width,
+        0,
+        1 - c.width,
+      ),
+      y: clamp(
+        c.y - ((e.clientY - from.y) / box.height) * c.height,
+        0,
+        1 - c.height,
+      ),
+    });
+    stop.current = follow(event, {
+      move: (e) => setDraft({ id: frame.id, crop: cropAt(e) }),
+      done: (e) => {
+        if (Math.abs(e.clientX - from.x) + Math.abs(e.clientY - from.y) > 3)
+          onCrop?.(frame.id, cropAt(e));
+      },
+      end: endDraft,
+    });
   };
   const pointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const { x, y } = press.current;
     // After moving away the next press is a first one again.
     if (Math.hypot(event.clientX - x, event.clientY - y) >= 6)
       press.current.id = "";
-    const d = drag.current;
-    if (!d) return;
-    const c = d.crop;
-    setDraft({
-      id: d.id,
-      crop: {
-        ...c,
-        x: clamp(
-          c.x - ((event.clientX - d.x) / d.width) * c.width,
-          0,
-          1 - c.width,
-        ),
-        y: clamp(
-          c.y - ((event.clientY - d.y) / d.height) * c.height,
-          0,
-          1 - c.height,
-        ),
-      },
-    });
-  };
-  const pointerUp = (event: PointerEvent<HTMLDivElement>) => {
-    const d = drag.current;
-    if (!d) return;
-    if (Math.abs(event.clientX - d.x) + Math.abs(event.clientY - d.y) > 3) {
-      const c = d.crop;
-      onCrop?.(d.id, {
-        ...c,
-        x: clamp(
-          c.x - ((event.clientX - d.x) / d.width) * c.width,
-          0,
-          1 - c.width,
-        ),
-        y: clamp(
-          c.y - ((event.clientY - d.y) / d.height) * c.height,
-          0,
-          1 - c.height,
-        ),
-      });
-    }
-    drag.current = null;
-    setDraft(null);
   };
   const held =
     interactive && transforming
@@ -668,11 +621,6 @@ function AlbumCanvas({
             }}
             onPointerDown={(e) => pointerDown(e, f)}
             onPointerMove={pointerMove}
-            onPointerUp={pointerUp}
-            onPointerCancel={() => {
-              drag.current = null;
-              setDraft(null);
-            }}
           >
             {a ? (
               <CropImage
@@ -705,11 +653,6 @@ function AlbumCanvas({
           }}
           onPointerDown={(e) => pointerDown(e, held)}
           onPointerMove={pointerMove}
-          onPointerUp={pointerUp}
-          onPointerCancel={() => {
-            drag.current = null;
-            setDraft(null);
-          }}
         >
           {frameEdges.map(([name, x, y]) => (
             <span
@@ -1210,27 +1153,45 @@ export default function App() {
       .length;
   const needAttention = (count: number) =>
     `${count} ${count === 1 ? "photo is" : "photos are"} missing or changed on disk. See Preflight.`;
-  function change(next: Project) {
-    const result = revise(latest.current, next);
+  /** The last change that others of its kind can join, as one undo step. */
+  const step = useRef({ kind: "", at: 0, revision: -1 });
+  /** Changes of the same kind right after each other are one step. */
+  function change(next: Project, kind = "") {
+    const { revision } = latest.current.project,
+      now = performance.now(),
+      last = step.current;
+    const joins =
+      !!kind &&
+      kind === last.kind &&
+      revision === last.revision &&
+      now - last.at < 800;
+    const result = revise(latest.current, next, joins);
+    step.current = { kind, at: now, revision: result.project.revision };
     latest.current = result;
     setSaveState("Saving changes…");
     setSnapshot(result);
   }
-  function changeSpread(next: Spread) {
-    change({
-      ...project,
-      spreads: project.spreads.map((s) => (s.id === next.id ? next : s)),
-    });
+  function changeSpread(next: Spread, kind?: string) {
+    change(
+      {
+        ...project,
+        spreads: project.spreads.map((s) => (s.id === next.id ? next : s)),
+      },
+      kind,
+    );
   }
-  function updateCrop(id: string, crop: Crop) {
+  function updateCrop(id: string, crop: Crop, kind?: string) {
     if (active)
-      changeSpread({
-        ...active,
-        frames: active.frames.map((f) => (f.id === id ? { ...f, crop } : f)),
-      });
+      changeSpread(
+        {
+          ...active,
+          frames: active.frames.map((f) => (f.id === id ? { ...f, crop } : f)),
+        },
+        kind,
+      );
   }
   /** Another place or size for a frame of the open spread, by hand. */
-  function arrangeFrame(id: string, rect: Rect) {
+  function arrangeFrame(id: string, rect: Rect, kind?: string) {
     const from = active?.frames.find((f) => f.id === id);
     if (!active || !from || active.locked) return;
     const { x, y, width, height } = rect;
@@ -1249,7 +1210,7 @@ export default function App() {
     const frames = comesForward(active.frames, from, next)
       ? [...active.frames.filter((f) => f !== from), next]
       : active.frames.map((f) => (f === from ? next : f));
-    changeSpread({ ...active, custom: true, frames });
+    changeSpread({ ...active, custom: true, frames }, kind);
   }
   /** One step forward or backward among the photos it overlaps. */
   function stackFrame(id: string, way: 1 | -1) {
@@ -1710,6 +1671,7 @@ export default function App() {
               active.side,
               project,
             ).rect,
+            `nudge ${frame.id}`,
           );
           return;
         }
@@ -4464,6 +4426,7 @@ export default function App() {
                               project,
                               Number(e.target.value),
                             ),
+                            `zoom ${frame.id}`,
                           )
                         }
                       />
@@ -4607,7 +4570,10 @@ export default function App() {
                           disabled={!active || active.locked}
                           onChange={(e) =>
                             active &&
-                            changeSpread({ ...active, title: e.target.value })
+                            changeSpread(
+                              { ...active, title: e.target.value },
+                              `title ${active.id}`,
+                            )
                           }
                           placeholder="Name this moment"
                         />
@@ -4638,10 +4604,10 @@ export default function App() {
                           disabled={!active || active.locked}
                           onChange={(e) =>
                             active &&
-                            changeSpread({
-                              ...active,
-                              background: e.target.value,
-                            })
+                            changeSpread(
+                              { ...active, background: e.target.value },
+                              `color ${active.id}`,
+                            )
                           }
                         />
                         <span>{active?.background || "#ffffff"}</span>
