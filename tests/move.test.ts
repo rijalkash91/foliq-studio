@@ -8,7 +8,7 @@ import {
   zoomCrop,
 } from "../src/model.ts";
 import type { Asset, Project, Spread } from "../src/model.ts";
-import { movePhoto, refusal, removePhoto } from "../src/move.ts";
+import { movePhoto, refusal, removeAssets, removePhoto } from "../src/move.ts";
 import { rankLayouts } from "../src/smartlayout.ts";
 import { readingOrder } from "../src/sort.ts";
 
@@ -186,4 +186,31 @@ test("spreads that were arranged by hand keep their places", () => {
   );
   // Choosing a layout ends it.
   assert.equal(rankLayouts(target, p, "fit")[0].spread.custom, undefined);
+});
+
+test("photos leave the album and their spreads, except locked ones", () => {
+  const p = album(3, 2, 2, 1);
+  p.spreads[2] = { ...p.spreads[2], locked: true };
+  p.spreads[3] = { ...p.spreads[3], custom: true };
+  const before = structuredClone(p);
+  const used = (s: Spread) => s.frames.map((f) => f.assetId);
+  const [a, , b] = used(p.spreads[0]),
+    [c] = used(p.spreads[2]),
+    [d] = used(p.spreads[3]);
+  for (const mode of ["order", "fit"] as const) {
+    const done = removeAssets(p, [a, b, c, d, "a11", "unknown"], mode);
+    assert.deepEqual(p, before);
+    validateProject(done.project);
+    assert.deepEqual([done.removed, done.kept, done.changed], [4, 1, 2]);
+    assert.deepEqual(
+      done.project.assets,
+      p.assets.filter((x) => ![a, b, d, "a11"].includes(x.id)),
+    );
+    const { spreads } = done.project;
+    assert.equal(spreads.length, 4);
+    assert.deepEqual(used(spreads[0]), [used(p.spreads[0])[1]]);
+    assert.equal(spreads[1], p.spreads[1]);
+    assert.equal(spreads[2], p.spreads[2]);
+    assert.deepEqual(used(spreads[3]), []);
+  }
 });

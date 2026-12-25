@@ -14,6 +14,14 @@ Updated: 24 December 2026
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
 
+## Delete in the panels, square thumbnails
+
+Asked for by the owner on 25 December.
+
+- **Delete** or Backspace acts on what was used last: the photo on the spread, the selected photos of the Photos panel, or the open or chosen spreads of the Spreads panel. The Mac app puts the focus on no button, so `usedLibrary` and `usedSpreads` in `App.tsx` remember the panel.
+- Photos leave the album and the spreads they are on (`removeAssets` in `src/move.ts`), without a question; the message says so and one Undo brings everything back. The files on disk are never touched. Photos on locked spreads stay, and so do selected ones that a search or filter hides.
+- Thumbnails of photos are square in both workspaces. A higher Photos panel in Studio shows two to four rows of whole photos and scrolls up and down; at its usual height it is one row that scrolls sideways.
+
 ## Drop photos and folders from Finder
 
 Asked for by the owner on 25 December. JPEG, PNG and WebP files, or folders with them, dropped anywhere on the window go to the library like photos from Import: linked, or copied when the project contains its originals. One Undo takes them out again.

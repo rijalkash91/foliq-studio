@@ -159,7 +159,7 @@ import { usePanels } from "./panels";
 import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
 import { cardAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
-import { movePhoto, refusal, removePhoto } from "./move";
+import { movePhoto, refusal, removeAssets, removePhoto } from "./move";
 import { photoBeside, swapAcross, swapPhotos } from "./swap";
 import {
   allowsRects,
@@ -217,7 +217,10 @@ const shortcuts: [string, string][] = [
   ],
   ["Double-click", "Move and resize a photo freely, also over another one"],
   [mac ? "⌥ drag" : "Alt+drag", "Move the picture inside its frame"],
-  ["Delete", "Remove the selected photo from the spread"],
+  [
+    "Delete",
+    "Remove the selected photo from the spread, or what is selected in the Photos or Spreads panel",
+  ],
   [
     mac ? "⌥← ⌥→ ⌥↑ ⌥↓" : "Alt+← → ↑ ↓",
     "Swap the selected photo with the one beside it",
@@ -798,7 +801,8 @@ export default function App() {
     /** Several spreads, always with the open one, or none. */
     [selectedSpreads, setSelectedSpreads] = useState<string[]>([]);
   /** Whether the spread panel was the last one clicked, which ⌘A goes by. */
-  const usedSpreads = useRef(false);
+  const usedSpreads = useRef(false),
+    usedLibrary = useRef(false);
   const [view, setView] = useState<View>("editor"),
     [workspace, setWorkspace] = useState<Workspace>(
       () =>
@@ -1470,7 +1474,18 @@ export default function App() {
         return;
       }
       if (e.key === "Delete" || e.key === "Backspace") {
-        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || !frame) return;
+        if (e.metaKey || e.ctrlKey || e.altKey || e.repeat || preview) return;
+        if (forSpreads) {
+          e.preventDefault();
+          removeSpreads();
+          return;
+        }
+        if (inLibrary || (nowhere && usedLibrary.current)) {
+          e.preventDefault();
+          removeFromLibrary();
+          return;
+        }
+        if (!frame) return;
         // Only the canvas; a selected frame is not what the other panels show.
         if (!target.closest(".canvas-stage") && !nowhere) return;
         // Keyboard focus can be on another frame than the selected one.
@@ -1621,6 +1636,7 @@ export default function App() {
       const target = e.target as Element;
       // These are used on what is already selected.
       if (target.closest(".app-header,.layout-bar,.toast")) return;
+      usedLibrary.current = !!target.closest(".asset-panel");
       usedSpreads.current =
         !!target.closest(".filmstrip") &&
         !target.closest(".text-button,.add-spread-tile");
@@ -2541,8 +2557,42 @@ export default function App() {
     setSelectedAssets([]);
     setView("editor");
   }
+  /** The selected photos that the panel shows, also off their spreads. */
+  function removeFromLibrary() {
+    // A workspace can hide the library; never remove what cannot be seen.
+    if (preview || !library.current?.getClientRects().length) return;
+    const ids = filteredAssets
+      .map((a) => a.id)
+      .filter((id) => selectedAssets.includes(id));
+    if (!ids.length) return;
+    const { bases, removed, kept, changed, ...next } = removeAssets(
+      project,
+      ids,
+      arrangement,
+    );
+    const photos = (n: number) => `${n} photo${n > 1 ? "s" : ""}`;
+    if (!removed) {
+      notify(
+        `${kept > 1 ? "These photos are" : "This photo is"} on a locked spread. Unlock it to remove ${kept > 1 ? "them" : "it"}.`,
+      );
+      return;
+    }
+    for (const [spread, base] of bases) layoutBases.current.set(spread, base);
+    change(next.project);
+    setSelectedAssets(selectedAssets.filter((id) => !ids.includes(id)));
+    setSelectedFrame("");
+    notify(
+      `${photos(removed)} removed from the album${
+        changed ? `, also from ${changed} spread${changed > 1 ? "s" : ""}` : ""
+      }.${kept ? ` ${photos(kept)} on locked spreads kept.` : ""} Your original files stay where they are. One undo brings everything back.`,
+    );
+  }
   function removeSpreads() {
-    if (preview || !unlocked.length) return;
+    if (preview || !active) return;
+    if (!unlocked.length) {
+      notify("This spread is locked. Unlock it to remove it.");
+      return;
+    }
     const all = project.spreads;
     const left = all.filter((s) => !unlocked.includes(s));
     const after = all.slice(all.indexOf(unlocked.at(-1)!) + 1);

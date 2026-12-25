@@ -55,7 +55,11 @@ for (const workspace of ["Essentials", "Studio"])
     await drag(page, handles.nth(1), 0, -90);
     expect((await box(bottom)).height).toBeCloseTo(high + 90, 0);
     // The pictures use the room, and the spread stays whole.
-    expect((await box(picture)).height).toBeGreaterThan(small.height + 20);
+    // Photos in Studio make room for another row instead of growing.
+    const pictured = (await box(picture)).height;
+    if (studio)
+      expect(pictured * 2).toBeLessThan((await box(bottom)).height - 90);
+    else expect(pictured).toBeGreaterThan(small.height + 20);
     const paper2 = await box(paper);
     expect(paper2.width).toBeLessThan(page1.width);
     expect(paper2.width / paper2.height).toBeCloseTo(
@@ -170,6 +174,18 @@ for (const workspace of ["Essentials", "Studio"])
               // The number and the name below the picture included.
               below: at.bottom - first.bottom,
               left: first.left - at.left,
+              // All pictures of photos are square.
+              square: [...list.querySelectorAll(".asset-image")].every((p) => {
+                const { width, height } = p.getBoundingClientRect();
+                return Math.abs(width - height) < 1;
+              }),
+              // The rows that show are whole, so nothing is cut off.
+              rows: new Set(
+                [...list.querySelectorAll<HTMLElement>(".asset-tile")].map(
+                  (tile) => tile.offsetTop,
+                ),
+              ).size,
+              tile: first.height,
               size: Math.min(first.width, first.height),
             };
           }),
@@ -179,10 +195,14 @@ for (const workspace of ["Essentials", "Studio"])
         expect(column.wider, where).toBe(0);
         // Room for the line around the open spread.
         expect(column.left, where).toBeGreaterThanOrEqual(1);
-        expect(row.higher, where).toBe(0);
+        if (studio && bottom === 420 && height === 900) {
+          expect(row.rows, where).toBeGreaterThan(1);
+          expect(row.tile, where).toBeLessThan(130);
+        } else expect(row.higher, where).toBe(0);
         expect(row.below, where).toBeGreaterThanOrEqual(0);
         for (const list of lists) {
           expect(list.bar, where).toBe(0);
+          expect(list.square, where).toBe(true);
           expect(list.size, where).toBeGreaterThan(40);
         }
       }

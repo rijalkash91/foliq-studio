@@ -703,7 +703,8 @@ select:focus-visible {
   flex-shrink: 0;
 }
 .app .asset-image {
-  height: clamp(105px, 8.5vw, 136px);
+  height: auto;
+  aspect-ratio: 1;
   border: 1px solid transparent;
   border-radius: 4px;
 }
@@ -1875,9 +1876,6 @@ select:focus-visible {
     grid-template-columns: 140px minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) 145px;
   }
-  .app .asset-image {
-    height: 77px;
-  }
   .app .asset-tile > span {
     font-size: 8px;
   }
@@ -2449,11 +2447,10 @@ select:focus-visible {
 .app .editor-body[data-left] .asset-panel:not(.horizontal) .photo-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(105px, 50% - 4px), 1fr));
 }
-.app .editor-body[data-left] .asset-panel:not(.horizontal) .asset-image {
-  height: auto;
-  aspect-ratio: 0.92;
-}
-/* Along the bottom the height of the panel decides, whatever its size is. */
+/*
+ * Along the bottom the height of the panel decides, whatever its size is. A
+ * higher photo panel shows more rows of whole photos instead of larger ones.
+ */
 .app:not(.workspace-studio) .spread-list,
 .app .horizontal .photo-grid {
   container-type: size;
@@ -2467,11 +2464,34 @@ select:focus-visible {
 .app:not(.workspace-studio) .spread-gap button {
   height: max(24px, 100cqh - 27px);
 }
-.app .horizontal .asset-tile {
-  width: calc(max(40px, 100cqh - 20px) * 0.82);
+.app.workspace-studio .asset-panel.horizontal {
+  --rows: 1;
+  container: photos / size;
 }
-.app .horizontal .asset-image {
-  height: max(40px, 100cqh - 20px);
+/* 10 pixels between the rows, 20 for the name below each photo. */
+.app .horizontal .asset-tile {
+  width: max(40px, (100cqh + 10px) / var(--rows) - 30px);
+}
+@container photos (min-height: 285px) {
+  .app .horizontal .photo-grid {
+    --rows: 2;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 10px;
+    /* No more than the gap, or the next row shows below the last one. */
+    padding-bottom: 9px;
+    overflow: hidden auto;
+  }
+}
+@container photos (min-height: 400px) {
+  .app .horizontal .photo-grid {
+    --rows: 3;
+  }
+}
+@container photos (min-height: 515px) {
+  .app .horizontal .photo-grid {
+    --rows: 4;
+  }
 }
 .app .horizontal .asset-tile > span {
   line-height: 14px;

@@ -39,10 +39,66 @@ export function removePhoto(
   frameId: string,
   mode: Arrangement,
 ): { spread: Spread; base?: Spread } | undefined {
-  const frames = spread.frames.filter((f) => f.id !== frameId);
+  return keepPhotos(spread, project, (f) => f.id !== frameId, mode);
+}
+
+/** The same for all photos of the spread that do not stay. */
+function keepPhotos(
+  spread: Spread,
+  project: Project,
+  stays: (frame: Frame) => boolean,
+  mode: Arrangement,
+): { spread: Spread; base?: Spread } | undefined {
+  const frames = spread.frames.filter(stays);
   if (spread.locked || frames.length === spread.frames.length) return;
   if (spread.custom && frames.length) return { spread: { ...spread, frames } };
   return design(spread, frames, project, mode);
+}
+
+/**
+ * Takes photos out of the album, and off the spreads they are on. Those on a
+ * locked spread stay. The files themselves are never touched.
+ */
+export function removeAssets(
+  project: Project,
+  ids: string[],
+  mode: Arrangement,
+): {
+  project: Project;
+  bases: Map<Spread, Spread>;
+  removed: number;
+  /** On a locked spread. */
+  kept: number;
+  /** Spreads that lost a photo. */
+  changed: number;
+} {
+  const locked = new Set(
+    project.spreads.flatMap((s) =>
+      s.locked ? s.frames.map((f) => f.assetId) : [],
+    ),
+  );
+  const asked = project.assets.filter((a) => ids.includes(a.id));
+  const gone = new Set(asked.flatMap((a) => (locked.has(a.id) ? [] : [a.id])));
+  const bases = new Map<Spread, Spread>();
+  let changed = 0;
+  const spreads = project.spreads.map((s) => {
+    const left = keepPhotos(s, project, (f) => !gone.has(f.assetId), mode);
+    if (!left) return s;
+    changed++;
+    if (left.base) bases.set(left.spread, left.base);
+    return left.spread;
+  });
+  return {
+    project: {
+      ...project,
+      assets: project.assets.filter((a) => !gone.has(a.id)),
+      spreads,
+    },
+    bases,
+    removed: gone.size,
+    kept: asked.length - gone.size,
+    changed,
+  };
 }
 
 /**

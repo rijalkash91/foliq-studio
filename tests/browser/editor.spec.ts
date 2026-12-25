@@ -561,7 +561,7 @@ test("Delete and Backspace take only the selected photo off the spread, with exa
   await expect(frames(page)).toHaveCount(count - 1);
 });
 
-test("Delete does nothing without a selected photo, or in the library, fields, dialogs, preview and locked spreads", async ({
+test("Delete does nothing without a selected photo, or in fields, dialogs, preview and locked spreads", async ({
   page,
 }) => {
   const count = await frames(page).count();
@@ -570,6 +570,8 @@ test("Delete does nothing without a selected photo, or in the library, fields, d
   await page.keyboard.press("Delete");
 
   await frames(page).first().click();
+  // Nothing is selected in the library, which is what was used last.
+  await tiles(page).first().click();
   await tiles(page).first().click();
   await page.keyboard.press("Delete");
   const search = page.getByLabel("Search photos").filter({ visible: true });
