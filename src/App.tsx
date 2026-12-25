@@ -156,7 +156,7 @@ import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
 import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
-import { photoBeside, swapPhotos } from "./swap";
+import { photoBeside, swapAcross, swapPhotos } from "./swap";
 import {
   allowsRects,
   arrange,
@@ -206,6 +206,10 @@ const shortcuts: [string, string][] = [
   [
     `${withCommand("click")} ${mac ? "⇧click" : "Shift+click"}`,
     "Select several spreads",
+  ],
+  [
+    "Drag a photo",
+    "Swap it, or hold it beside the spread to open the next one",
   ],
   ["Double-click", "Move and resize a photo freely, also over another one"],
   [mac ? "⌥ drag" : "Alt+drag", "Move the picture inside its frame"],
@@ -2141,18 +2145,29 @@ export default function App() {
       return { ...target, misfit };
     },
   );
-  /** Two photos of the open spread change places, as one step. */
+  /** The spread of a placed photo; while it is dragged another can be open. */
+  const spreadOf = (id: string) =>
+    project.spreads.find((s) => s.frames.some((f) => f.id === id));
+  /**
+   * A photo changes places with one of the open spread, as one step. While it is
+   * dragged it can come from another spread.
+   */
   function swapWith(id: string, other: string) {
     if (!active || preview) return;
     if (active.locked) {
       notify("This spread is locked. Unlock it to move photos.");
       return;
     }
-    const swapped = swapPhotos(active, project, id, other);
+    const source = spreadOf(id);
+    const across = source && source.id !== active.id;
+    const swapped = across
+      ? swapAcross(project, id, other)
+      : swapPhotos(active, project, id, other);
     if (!swapped) return;
-    changeSpread(swapped.spread);
+    if ("spreads" in swapped) change({ ...project, spreads: swapped.spreads });
+    else changeSpread(swapped.spread);
     notify(
-      `Photos swapped.${
+      `Photos swapped${across ? ` with spread ${spreadNumber(source.id)}` : ""}.${
         swapped.reshaped
           ? " Check their crops, because the frames have another shape."
           : ""
@@ -2161,59 +2176,86 @@ export default function App() {
   }
   const spreadNumber = (id: string) =>
     String(project.spreads.findIndex((s) => s.id === id) + 1).padStart(2, "0");
-  /** Moves a photo of the open spread to another one, as one step. */
+  /** Moves a photo to another spread, as one step. Says whether it did. */
   function moveToSpread(id: string, targetId: string) {
-    const target = project.spreads.find((s) => s.id === targetId);
-    if (!active || preview || !target || target.id === active.id) return;
+    const source = spreadOf(id),
+      target = project.spreads.find((s) => s.id === targetId);
+    if (!source || preview || !target || target === source) return false;
     const refused = refusal(target);
-    if (active.locked || refused) {
+    if (source.locked || refused) {
       notify(
-        active.locked
+        source.locked
           ? "This spread is locked. Unlock it to move photos."
           : refused === "locked"
             ? `Spread ${spreadNumber(targetId)} is locked. Unlock it to move photos there.`
             : `Spread ${spreadNumber(targetId)} is full. A spread holds up to 8 photos.`,
       );
-      return;
+      return false;
     }
     const moved = movePhoto(project, id, targetId, arrangement);
-    if (!moved) return;
+    if (!moved) return false;
     for (const [spread, base] of moved.bases)
       layoutBases.current.set(spread, base);
     change({ ...project, spreads: moved.spreads });
     if (selectedFrame === id) setSelectedFrame("");
     notify(
       `Photo moved to spread ${spreadNumber(targetId)}.${
-        active.frames.length === 1 ? " This spread is empty now." : ""
+        source.frames.length > 1
+          ? ""
+          : source.id === active?.id
+            ? " This spread is empty now."
+            : ` Spread ${spreadNumber(source.id)} is empty now.`
       } One undo brings it back.`,
     );
+    return true;
+  }
+  /** Opens the spread again that a dragged photo was taken from. */
+  function backToSpread(id: string) {
+    const source = spreadOf(id);
+    if (source && source.id !== active?.id) navigate(source.id);
   }
   const placedDrag = usePhotoDrag(
     (id, place, misfit) => {
+      const away = spreadOf(id)?.id !== active?.id;
+      if (!misfit && place?.frameId) return swapWith(id, place.frameId);
+      if (
+        !misfit &&
+        place?.spreadId &&
+        moveToSpread(id, place.spreadId) &&
+        place.spreadId === active?.id
+      )
+        return;
+      // Only a photo that came to the open spread keeps it open.
+      backToSpread(id);
       if (misfit)
         notify(
           "These photos do not suit each other’s frames, so nothing changed. Hold Control while you drop to swap them anyway.",
         );
-      else if (place?.frameId) swapWith(id, place.frameId);
-      else if (place?.spreadId) moveToSpread(id, place.spreadId);
-      else
+      else if (away && active?.locked && !place)
         notify(
-          workspace === "focus"
-            ? "Drop a photo on another photo to swap them. Double-click it to move it freely."
-            : "Drop a photo on another photo to swap them, or on another spread. Double-click it to move it freely.",
+          `Spread ${spreadNumber(active.id)} is locked. Unlock it to move photos there.`,
+        );
+      else if (!place)
+        notify(
+          "Drop a photo on another photo to swap them, or hold it beside the spread to open the next one. Double-click it to move it freely.",
         );
     },
     (x, y, id) => {
       const target = placeAt(x, y);
       if (!target) return;
-      const { frameId, spreadId } = target.place;
+      const source = spreadOf(id);
+      const { frameId } = target.place;
+      // Beside the photos of another spread that was opened during the drag.
+      const spreadId =
+        target.place.spreadId ??
+        (frameId || source?.id === active?.id ? undefined : active?.id);
       if (!frameId && !spreadId) return;
       const spread = project.spreads.find((s) => s.id === spreadId);
       const refused =
         frameId === id ||
-        spreadId === active?.id ||
+        spreadId === source?.id ||
         (!!spread && !!refusal(spread));
-      const from = frameById(id),
+      const from = source?.frames.find((f) => f.id === id),
         to = frameById(frameId);
       const one = assetById(from?.assetId),
         other = assetById(to?.assetId);
@@ -2225,8 +2267,9 @@ export default function App() {
           suitsFrame(one, to, other, project) &&
           suitsFrame(other, from, one, project)
         );
-      return { ...target, refused, misfit };
+      return { ...target, place: { frameId, spreadId }, refused, misfit };
     },
+    { turn: moveSpread, back: backToSpread },
   );
   /** A spread that is dragged takes the other chosen ones along. */
   const spreadsWith = (id: string) => {

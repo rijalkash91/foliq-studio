@@ -22,6 +22,39 @@ type Target = {
 
 const distance = 5;
 
+/** What opens the next spread while a photo is held beside the open one. */
+export type Turning = {
+  /** Opens the next (1) or previous (-1) spread. */
+  turn: (step: 1 | -1) => void;
+  /** Nothing was dropped: opens the spread again that the photo came from. */
+  back: (id: string) => void;
+};
+/** How long a photo is held there before the spread changes, and the next one. */
+const firstTurn = 450,
+  nextTurn = 1000;
+
+/** The side of the open spread that the pointer is beside, or 0. */
+function sideAt(x: number, y: number): -1 | 0 | 1 {
+  const stage = document
+    .querySelector(".canvas-stage")
+    ?.getBoundingClientRect();
+  const wrap = document.querySelector(".canvas-stage .canvas-wrap");
+  const paper = wrap?.querySelector<HTMLElement>(".active-paper");
+  if (!stage || !wrap || !paper || y < stage.top || y > stage.bottom) return 0;
+  // Beyond the window counts when nothing lies between it and the canvas.
+  if (x < stage.left && stage.left > 1) return 0;
+  if (x > stage.right && stage.right < window.innerWidth - 1) return 0;
+  // Where the paper comes to rest, also while a spread still slides in.
+  const box = wrap.getBoundingClientRect(),
+    middle = box.left + box.width / 2,
+    half = paper.offsetWidth / 2;
+  // Some room at the ends also when the paper is as wide as the canvas.
+  const edge = 24;
+  if (x < Math.max(middle - half, stage.left + edge)) return -1;
+  if (x > Math.min(middle + half, stage.right - edge)) return 1;
+  return 0;
+}
+
 /** The open spread, one of its frames or a spread in the spread panel. */
 export function placeAt(x: number, y: number): Target | null | undefined {
   const under = document.elementFromPoint(x, y);
@@ -86,6 +119,7 @@ export function usePhotoDrag(
     x,
     y,
   ) => placeAt(x, y),
+  turning?: Turning,
 ) {
   const [ghost, setGhost] = useState<{
     x: number;
@@ -98,6 +132,9 @@ export function usePhotoDrag(
   } | null>(null);
   const drop = useRef(onDrop);
   drop.current = onDrop;
+  // The open spread can change during a drag.
+  const latest = useRef({ find, turning });
+  latest.current = { find, turning };
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
 
@@ -129,17 +166,40 @@ export function usePhotoDrag(
     };
     let at = from;
     const spot = () => {
-      const next = find(at.x, at.y, photo.id);
+      // A spread that slides in passes below the pointer; it is no place yet.
+      if (latest.current.turning && sideAt(at.x, at.y)) return;
+      const next = latest.current.find(at.x, at.y, photo.id);
       return next && { ...next, misfit: next.misfit && !anyway };
     };
     const look = () => {
       const next = spot();
       aim(next?.refused ? undefined : next);
     };
+    let side: -1 | 0 | 1 = 0,
+      turnAt = 0,
+      turned = false;
+    const root = document.documentElement;
+    const turn = () => {
+      const now = performance.now(),
+        next = sideAt(at.x, at.y);
+      if (next !== side) turnAt = now + firstTurn;
+      side = next;
+      if (!side || now < turnAt) return;
+      turnAt = now + nextTurn;
+      // The pressed photo goes away with its spread, and its capture with it.
+      if (!turned) root.setPointerCapture(event.pointerId);
+      turned = true;
+      latest.current.turning?.turn(side);
+    };
+    const back = () => {
+      if (turned) latest.current.turning?.back(photo.id);
+      turned = false;
+    };
     // Also while the pointer rests at the end of the panel.
     const scrolling = setInterval(() => {
       if (!dragging || cancelled) return;
       scrollSpreads(at.x, at.y);
+      if (latest.current.turning) turn();
       look();
     }, 16);
     const hide = () => {
@@ -152,12 +212,16 @@ export function usePhotoDrag(
       clearInterval(scrolling);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("blur", end);
+      window.removeEventListener("pointercancel", lost);
+      window.removeEventListener("blur", lost);
       window.removeEventListener("keydown", key, true);
       window.removeEventListener("keyup", key, true);
       window.removeEventListener("contextmenu", menu, true);
       stop.current = null;
+    };
+    const lost = () => {
+      end();
+      back();
     };
     const move = (e: globalThis.PointerEvent) => {
       if (cancelled) return;
@@ -208,6 +272,7 @@ export function usePhotoDrag(
       if (e.key !== "Escape") return;
       cancelled = true;
       hide();
+      back();
     };
     // On a Mac, pressing with Control held asks for a menu.
     const menu = (e: MouseEvent) => {
@@ -216,8 +281,8 @@ export function usePhotoDrag(
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("blur", end);
+    window.addEventListener("pointercancel", lost);
+    window.addEventListener("blur", lost);
     window.addEventListener("keydown", key, true);
     window.addEventListener("keyup", key, true);
     window.addEventListener("contextmenu", menu, true);

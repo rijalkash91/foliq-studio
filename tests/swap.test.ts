@@ -13,7 +13,7 @@ import type { Asset, Spread } from "../src/model.ts";
 import { movePhoto } from "../src/move.ts";
 import { rankLayouts } from "../src/smartlayout.ts";
 import { readingOrder, sortSpreads } from "../src/sort.ts";
-import { photoBeside, swapPhotos } from "../src/swap.ts";
+import { photoBeside, swapAcross, swapPhotos } from "../src/swap.ts";
 
 const asset = (id: string, width: number, height: number): Asset => ({
   id,
@@ -215,4 +215,39 @@ test("a sort and a move to another spread let photos go, and only true is a vali
   const wrong = structuredClone(both) as any;
   wrong.spreads[0].frames[0].pinned = "yes";
   assert.throws(() => validateProject(wrong));
+});
+
+test("photos of two spreads change places, and nothing else changes", () => {
+  const { p, spread } = album();
+  const other = makeSpread([p.assets[1], p.assets[0]], p, "Other");
+  const third = makeSpread([p.assets[2]], p, "Third");
+  const project = { ...p, spreads: [spread, third, other] };
+  const before = structuredClone(project);
+  const a = spread.frames[0],
+    b = other.frames[0];
+  const { spreads } = swapAcross(project, a.id, b.id)!;
+  assert.deepEqual(project, before);
+  validateProject({ ...project, spreads });
+  assert.equal(spreads[1], third);
+  const place = ({ x, y, width, height }: typeof a) => [x, y, width, height];
+  assert.deepEqual(
+    spreads.map((s) => s.frames.map(place)),
+    project.spreads.map((s) => s.frames.map(place)),
+  );
+  assert.equal(spreads[0].frames[0].id, b.id);
+  assert.equal(spreads[2].frames[0].id, a.id);
+  assert.deepEqual(spreads[0].frames.slice(1), spread.frames.slice(1));
+  assert.deepEqual(spreads[2].frames.slice(1), other.frames.slice(1));
+
+  assert.equal(swapAcross(project, a.id, spread.frames[1].id), undefined);
+  assert.equal(swapAcross(project, a.id, "unknown"), undefined);
+  for (const i of [0, 2]) {
+    const locked = project.spreads.map((s, n) =>
+      n === i ? { ...s, locked: true } : s,
+    );
+    assert.equal(
+      swapAcross({ ...project, spreads: locked }, a.id, b.id),
+      undefined,
+    );
+  }
 });

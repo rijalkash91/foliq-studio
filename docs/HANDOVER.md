@@ -14,6 +14,10 @@ Updated: 24 December 2026
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
 
+## Drag a photo to the next spread
+
+Asked for by the owner on 25 December. A photo of the spread that is held beside the paper for about half a second opens the next or previous spread, in every workspace; held on, it goes to the one after that about every second. Dropped on a photo there, the two change places, also when that spread is full (`swapAcross` in `src/swap.ts`); beside the photos it is added (`movePhoto`). Each is one undo step, and the other spread stays open. Without a valid drop, or with Escape, the first spread opens again and nothing changes. Shapes that do not suit each other still need Control. `src/photodrag.tsx` holds the timing (`sideAt`, `firstTurn`, `nextTurn`). On a spread without free room between its photos, adding goes through its picture in the spread panel. Photos from the library do not turn spreads.
+
 ## Swipe between spreads
 
 Asked for by the owner on 25 December. Over the canvas two fingers sideways, or Shift with a mouse wheel, open the next or previous spread, in every workspace and in Preview. `src/swipe.ts` makes one step of one swipe: macOS keeps sending events while a swipe glides on. A new swipe during that glide counts. Up and down, a pinch, and swiping while something is dragged do nothing. In the Spreads and Photos panels two fingers still scroll the list.
