@@ -1119,6 +1119,41 @@ select:focus-visible {
   content: "";
   background: rgb(229 72 77 / 38%);
 }
+.marquee {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  background: rgb(121 171 62 / 16%);
+  border: 1px solid #79ab3e;
+  border-radius: 2px;
+}
+.drawing-marquee,
+.drawing-marquee * {
+  user-select: none;
+}
+/* While it is drawn: what it takes in, and what it leaves out. */
+.app .asset-tile[data-marquee="in"] .asset-image,
+.app .spread-thumb[data-marquee="in"] > div,
+.app .story-card[data-marquee="in"] {
+  border-color: var(--green);
+  box-shadow: 0 0 0 1px var(--green);
+}
+.app .asset-tile[data-marquee="out"] .asset-image,
+.app .spread-thumb[data-marquee="out"]:not(.active) > div,
+.app .story-card[data-marquee="out"]:not(.active) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.app .asset-tile[data-marquee="out"] .select-badge {
+  display: none;
+}
+.photo-frame[data-marquee="in"] {
+  outline: 1px solid #79ab3e;
+}
+.photo-frame.selected[data-marquee="out"] {
+  outline: 0;
+}
 .dragging-photo,
 .dragging-photo * {
   cursor: grabbing !important;

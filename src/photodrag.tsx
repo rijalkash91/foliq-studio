@@ -22,6 +22,22 @@ type Target = {
 
 const distance = 5;
 
+/** The click that ends a drag, which comes right after it, selects nothing. */
+export function ignoreClick() {
+  const ignore = (click: MouseEvent) => {
+    click.stopPropagation();
+    click.preventDefault();
+  };
+  const heed = () => {
+    window.removeEventListener("click", ignore, true);
+    window.removeEventListener("pointerdown", heed, true);
+  };
+  window.addEventListener("click", ignore, true);
+  setTimeout(heed);
+  // The timer can be late, and the next press is another click.
+  window.addEventListener("pointerdown", heed, true);
+}
+
 /** What opens the next spread while a photo is held beside the open one. */
 export type Turning = {
   /** Opens the next (1) or previous (-1) spread. */
@@ -261,19 +277,7 @@ export function usePhotoDrag(
       anyway = e.ctrlKey;
       const place = dropped ? spot() : undefined;
       if (dragging) {
-        // The click that ends a drag selects nothing.
-        const ignore = (click: MouseEvent) => {
-          click.stopPropagation();
-          click.preventDefault();
-        };
-        const heed = () => {
-          window.removeEventListener("click", ignore, true);
-          window.removeEventListener("pointerdown", heed, true);
-        };
-        window.addEventListener("click", ignore, true);
-        setTimeout(heed);
-        // The timer can be late, and the next press is another click.
-        window.addEventListener("pointerdown", heed, true);
+        ignoreClick();
       }
       end();
       if (dropped) drop.current(photo.id, place?.place, place?.misfit);

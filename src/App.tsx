@@ -167,6 +167,7 @@ import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
 import { cardAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { keepPhotos, movePhoto, refusal, removeAssets } from "./move";
+import { Marquee, isEmptyArea, menuIsOpen } from "./marquee";
 import { beside, pick, pickFor } from "./selection";
 import type { Direction, Region } from "./selection";
 import { photoBeside, swapAcross, swapPhotos } from "./swap";
@@ -225,6 +226,10 @@ const shortcuts: [string, string][] = [
     "Swap it, or hold it beside the spread to open the next one",
   ],
   ["Double-click", "Move and resize a photo freely, also over another one"],
+  [
+    "Drag from an empty area",
+    `Select what the rectangle touches; ${mac ? "⇧ adds, ⌘ takes out" : "Shift adds, Ctrl takes out"}`,
+  ],
   [mac ? "⌥ drag" : "Alt+drag", "Move the picture inside its frame"],
   [
     "Delete",
@@ -1285,6 +1290,32 @@ export default function App() {
     if (project.spreads.length > 1)
       setSelectedSpreads(project.spreads.map((s) => s.id));
   }
+  const selectedIn = (part: Region) =>
+    part === "library"
+      ? selectedAssets
+      : part === "canvas"
+        ? selectedFrames
+        : chosenSpreads.length
+          ? chosenSpreads.map((s) => s.id)
+          : pickedSpread.current && active
+            ? [active.id]
+            : [];
+  /** What a rectangle was drawn around. */
+  function selectMarquee(part: Region, ids: string[]) {
+    if (part === "library") {
+      assetAnchor.current = ids[0] ?? "";
+      assetHead.current = ids.at(-1) ?? "";
+      setSelectedAssets(ids);
+    } else if (part === "canvas") setSelectedFrames(ids);
+    else {
+      pickedSpread.current = ids.length > 0;
+      // One of them has to be open.
+      if (ids.length && !ids.includes(active?.id ?? "")) navigate(ids[0]);
+      spreadHead.current = ids.at(-1) ?? "";
+      if (ids.length) setSelectedFrame("");
+      setSelectedSpreads(ids.length > 1 ? ids : []);
+    }
+  }
   /** The element an arrow key goes to, from the one with this ID. */
   function neighbour(selector: string, id: string, direction: Direction) {
     const all = [...document.querySelectorAll<HTMLElement>(selector)];
@@ -1553,7 +1584,7 @@ export default function App() {
         target === document.body || !!target.closest(".app-header");
       const forLibrary = inLibrary || nowhere;
       const forSpreads =
-        !!target.closest(".spread-thumb") ||
+        !!target.closest(".filmstrip") ||
         (nowhere && region.current === "spreads");
       const forCanvas =
         !!target.closest(".canvas-stage") ||
@@ -1741,25 +1772,18 @@ export default function App() {
   });
   useEffect(() => {
     if ((view !== "editor" && view !== "storyboard") || preview) return;
-    // Controls, and the panels that act on the selection, keep it.
-    const empty = (target: EventTarget | null) =>
-      target instanceof Element &&
-      !!target.closest(".app") &&
-      !target.closest(
-        'button,a,input,textarea,select,label,summary,[role="button"],[role="menu"],[role="dialog"],.app-header,.layout-bar,.stage-tools,.story-card,.transform-box,.inspector,.toast,.context-backdrop,.modal-backdrop',
-      );
     let start: { x: number; y: number } | null = null;
     const down = (e: globalThis.PointerEvent) => {
       // The click that closes a menu does only that.
-      const menu = [...document.querySelectorAll('[role="menu"]')].some(
-        (m) => !m.closest("details:not([open])"),
-      );
-      start = !menu && empty(e.target) ? { x: e.clientX, y: e.clientY } : null;
+      start =
+        !menuIsOpen() && isEmptyArea(e.target)
+          ? { x: e.clientX, y: e.clientY }
+          : null;
     };
     const click = (e: MouseEvent) => {
       const from = start;
       start = null;
-      if (!from || !empty(e.target)) return;
+      if (!from || !isEmptyArea(e.target)) return;
       if (e.metaKey || e.ctrlKey || e.shiftKey) return;
       // Dragging, for example a scroll bar, is not a click.
       if (Math.hypot(e.clientX - from.x, e.clientY - from.y) > 4) return;
@@ -1785,7 +1809,7 @@ export default function App() {
             : "spreads"
           : target.closest(".canvas-stage")
             ? "canvas"
-            : target.closest(".story-card,.storyboard-grid")
+            : target.closest(".content-view")
               ? "storyboard"
               : undefined;
     };
@@ -5016,6 +5040,18 @@ export default function App() {
           <span>Drop to add to your photos</span>
         </div>
       )}
+      <Marquee
+        mac={mac}
+        enabled={
+          (view === "editor" || view === "storyboard") &&
+          !preview &&
+          !modal &&
+          !pageContext &&
+          !busy
+        }
+        selected={selectedIn}
+        onSelect={selectMarquee}
+      />
       {pageContext && (
         <div
           className="context-backdrop"

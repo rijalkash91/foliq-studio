@@ -65,3 +65,31 @@ export function beside(
   });
   return best;
 }
+
+/** The rectangle between two points, whichever comes first. */
+export function boxBetween(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+): Box {
+  return {
+    left: Math.min(a.x, b.x),
+    top: Math.min(a.y, b.y),
+    right: Math.max(a.x, b.x),
+    bottom: Math.max(a.y, b.y),
+  };
+}
+
+export const touches = (a: Box, b: Box) =>
+  a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+/**
+ * What a marquee selects: always from what was selected before it, so that an
+ * item it leaves again is as it was. Shift adds, Command turns around.
+ */
+export function marquee(before: string[], hits: string[], how: Pick): string[] {
+  if (how === "only") return hits;
+  const added = hits.filter((id) => !before.includes(id));
+  return how === "range"
+    ? [...before, ...added]
+    : [...before.filter((id) => !hits.includes(id)), ...added];
+}

@@ -45,6 +45,15 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - After every change of the album the selection drops what is gone.
 - Tests: `tests/selection.test.ts`, `tests/browser/select.spec.ts`. The whole browser suite runs in about two minutes with `npx playwright test --fully-parallel --workers=5`.
 
+### INT-001B Marquee (done)
+
+- `src/marquee.tsx`, one component for the four regions. A press on an empty area that moves 5 pixels draws; what it touches is selected at the release. Shift adds and Command turns around, always from the selection before the press. Escape, a lost pointer or another window leaves the selection as it was.
+- While it is drawn only `data-marquee` on the elements shows the result; React draws nothing but the rectangle. Places are measured once, in the coordinates of the list, so scrolling does not change them.
+- Near an end of a list it scrolls on, only the way the pointer went. Only what is in view counts, so the ends of the panel are the ends of the rectangle.
+- Between two spreads there is no empty room, so a press there can draw too; without moving it still adds a spread.
+- `isEmptyArea` says what is empty, for the marquee and for the click that deselects. A new control that is no button belongs in its list.
+- Tests: `tests/browser/marquee.spec.ts`; the four regions were also checked in WebKit with real mouse events. A real trackpad has not been tried.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { beside, pick, pickFor } from "../src/selection.ts";
+import {
+  beside,
+  boxBetween,
+  marquee,
+  pick,
+  pickFor,
+  touches,
+} from "../src/selection.ts";
 
 const order = ["a", "b", "c", "d", "e"];
 const none = { metaKey: false, ctrlKey: false, shiftKey: false };
@@ -49,4 +56,35 @@ test("arrows go through a grid, also to a shorter last row", () => {
   assert.equal(beside(boxes, 2, "down"), 4);
   assert.equal(beside(boxes, 3, "up"), 0);
   assert.equal(beside(boxes, 1, "up"), undefined);
+});
+
+test("a marquee starts from what was selected before it", () => {
+  assert.deepEqual(marquee(["a", "b"], ["b", "c"], "only"), ["b", "c"]);
+  assert.deepEqual(marquee(["a", "b"], ["b", "c"], "range"), ["a", "b", "c"]);
+  assert.deepEqual(marquee(["a", "b"], ["b", "c"], "toggle"), ["a", "c"]);
+  assert.deepEqual(marquee(["a"], [], "toggle"), ["a"]);
+  assert.deepEqual(marquee(["a"], [], "only"), []);
+});
+
+test("a marquee takes what it touches, drawn in any direction", () => {
+  const item = { left: 10, top: 10, right: 20, bottom: 20 };
+  for (const [a, b] of [
+    [
+      { x: 0, y: 0 },
+      { x: 11, y: 11 },
+    ],
+    [
+      { x: 30, y: 30 },
+      { x: 19, y: 19 },
+    ],
+    [
+      { x: 30, y: 0 },
+      { x: 19, y: 11 },
+    ],
+  ]) {
+    assert.ok(touches(boxBetween(a, b), item));
+    assert.ok(touches(boxBetween(b, a), item));
+  }
+  // Beside it, and only up to its edge.
+  assert.ok(!touches(boxBetween({ x: 0, y: 0 }, { x: 10, y: 30 }), item));
 });
