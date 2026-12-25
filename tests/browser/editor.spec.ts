@@ -288,7 +288,9 @@ test("reordering preserves stable IDs and exact crop data", async ({
     .first()
     .click();
   const cards = page.locator(".story-card");
-  await cards.nth(0).dragTo(cards.nth(2));
+  await cards.nth(0).dragTo(cards.nth(2), {
+    targetPosition: { x: 300, y: 40 },
+  });
   await saved(page);
   const after = await snapshot(page);
   expect(after.project.spreads[2].id).toBe(before.project.spreads[0].id);

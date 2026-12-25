@@ -104,12 +104,34 @@ export function gapAt(x: number, y: number): Target | undefined {
   };
 }
 
-/** The card of the storyboard below the pointer. */
-export function cardAt(x: number, y: number): Target | null | undefined {
-  const card = document
-    .elementFromPoint(x, y)
-    ?.closest<HTMLElement>(".story-card");
-  return card && { element: card, place: { spreadId: card.dataset.id } };
+/** The gap beside the card of the storyboard that is nearest. */
+export function cardGapAt(x: number, y: number): Target | undefined {
+  const grid = document.querySelector(".storyboard-grid");
+  const box = grid?.getBoundingClientRect();
+  const room = 25;
+  if (!grid || !box || x < box.left - room || x > box.right + room) return;
+  if (y < box.top - room || y > box.bottom + room) return;
+  let element: HTMLElement | undefined,
+    after = false,
+    nearest = Infinity;
+  for (const card of grid.querySelectorAll<HTMLElement>(".story-card")) {
+    const r = card.getBoundingClientRect();
+    const far = Math.hypot(
+      Math.max(r.left - x, 0, x - r.right),
+      Math.max(r.top - y, 0, y - r.bottom),
+    );
+    if (far >= nearest) continue;
+    nearest = far;
+    element = card;
+    after = x > r.left + r.width / 2;
+  }
+  return (
+    element && {
+      element,
+      place: { spreadId: element.dataset.id, after },
+      mark: after ? "insert-after" : "insert-before",
+    }
+  );
 }
 
 /**

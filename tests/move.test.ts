@@ -8,7 +8,13 @@ import {
   zoomCrop,
 } from "../src/model.ts";
 import type { Asset, Project, Spread } from "../src/model.ts";
-import { movePhoto, refusal, removeAssets, removePhoto } from "../src/move.ts";
+import {
+  movePhoto,
+  movePhotos,
+  refusal,
+  removeAssets,
+  removePhoto,
+} from "../src/move.ts";
 import { rankLayouts } from "../src/smartlayout.ts";
 import { readingOrder } from "../src/sort.ts";
 
@@ -213,4 +219,39 @@ test("photos leave the album and their spreads, except locked ones", () => {
     assert.equal(spreads[2], p.spreads[2]);
     assert.deepEqual(used(spreads[3]), []);
   }
+});
+
+test("several photos move together in their order, or not at all", () => {
+  const p = album(3, 1, 7, 0, 1);
+  const [source, room, full, empty, custom] = p.spreads;
+  custom.custom = true;
+  const [a, , c] = ids(source);
+  const before = structuredClone(p);
+  for (const mode of ["order", "fit"] as const) {
+    // In the reading order, whatever was selected first.
+    const { spreads } = movePhotos(p, [c, a], room.id, mode)!;
+    assert.deepEqual(p, before);
+    validateProject({ ...p, spreads });
+    assert.equal(spreads[0].frames.length, 1);
+    sameSet(ids(spreads[1]), [...ids(room), a, c]);
+    if (mode === "order")
+      assert.deepEqual(ids(spreads[1]), [...ids(room), a, c]);
+    const all = movePhotos(p, ids(source), empty.id, mode)!.spreads;
+    assert.equal(all[0].frames.length, 0);
+    assert.equal(all[3].frames.length, 3);
+    // Those that were arranged by hand stay where they are.
+    const by = movePhotos(p, [a, c], custom.id, mode)!.spreads[4];
+    assert.deepEqual(by.frames.slice(0, 1), custom.frames);
+    assert.deepEqual(
+      by.frames.slice(1).map((f) => f.id),
+      [a, c],
+    );
+    validateProject({ ...p, spreads: [by] });
+    // Seven and two are too many, seven and one are not.
+    assert.equal(movePhotos(p, [a, c], full.id, mode), undefined);
+    assert.ok(movePhotos(p, [a], full.id, mode));
+    assert.equal(movePhotos(p, [a, "gone"], room.id, mode), undefined);
+  }
+  assert.equal(refusal(full, 2), "full");
+  assert.equal(refusal(full), undefined);
 });

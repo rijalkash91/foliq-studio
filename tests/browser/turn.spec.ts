@@ -247,3 +247,81 @@ test("let go while the next spread still slides in, the photo goes nowhere", asy
   await saved(page);
   expect((await stored(page)).revision).toBe(before.revision);
 });
+
+test("selected photos move to another spread together, as one step", async ({
+  page,
+}) => {
+  await page.locator(".spread-thumb").nth(1).click();
+  const before = await stored(page);
+  const [a, b, c] = ids(before, 1);
+  const together = async () => {
+    await page.locator(frame(a)).click();
+    await page.locator(frame(b)).click({ modifiers: ["ControlOrMeta"] });
+    await take(page, a);
+  };
+  // On a picture in the panel.
+  await together();
+  await page.locator(".spread-thumb").nth(3).hover();
+  await expect(page.locator(".drag-ghost b")).toHaveText("2");
+  await page.mouse.up();
+  await expect(page.locator(".toast")).toContainText(
+    "2 photos moved to spread 04.",
+  );
+  await saved(page);
+  let after = await stored(page);
+  expect(after.revision).toBe(before.revision + 1);
+  expect(ids(after, 1)).toEqual([c]);
+  expect(ids(after, 3).slice().sort()).toEqual(
+    [...ids(before, 3), a, b].sort(),
+  );
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(`${canvas} .photo-frame`)).toHaveCount(3);
+
+  // Held beside the spread, and let go over a photo of the next one: they swap
+  // with none.
+  await together();
+  await beside(page, 1);
+  await at(page, 2);
+  const paper = (await page.getByTestId("active-paper").boundingBox())!;
+  await page.mouse.move(paper.x + paper.width / 4, paper.y + paper.height / 2, {
+    steps: 4,
+  });
+  await expect(page.locator(`${canvas}.drop-target`)).toHaveCount(1);
+  await page.mouse.up();
+  await at(page, 2);
+  await saved(page);
+  after = await stored(page);
+  expect(ids(after, 2)).toHaveLength(ids(before, 2).length + 2);
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.locator(".spread-thumb").nth(1).click();
+
+  // Escape on the way opens the first spread, where they are still selected.
+  await together();
+  await beside(page, 1);
+  await at(page, 2);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await at(page, 1);
+  await expect(page.locator(`${canvas} .photo-frame.selected`)).toHaveCount(2);
+
+  // Seven photos leave room for one: nothing moves.
+  await page.locator(".spread-thumb").nth(3).click();
+  await page.locator(".asset-tile").nth(0).click();
+  await page
+    .locator(".asset-tile")
+    .nth(4)
+    .click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Add to spread" }).click();
+  await expect(page.locator(`${canvas} .photo-frame`)).toHaveCount(7);
+  await page.locator(".spread-thumb").nth(1).click();
+  await saved(page);
+  const tight = await stored(page);
+  await together();
+  await page.locator(".spread-thumb").nth(3).hover();
+  await page.mouse.up();
+  await expect(page.locator(".toast")).toContainText(
+    "Spread 04 has room for 1 more photo, not for 2. Nothing was moved.",
+  );
+  await page.waitForTimeout(900);
+  expect((await stored(page)).revision).toBe(tight.revision);
+});

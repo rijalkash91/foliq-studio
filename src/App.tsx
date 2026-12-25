@@ -165,8 +165,9 @@ import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
 import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
-import { cardAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
-import { keepPhotos, movePhoto, refusal, removeAssets } from "./move";
+import { cardGapAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
+import type { DropPlace } from "./photodrag";
+import { keepPhotos, movePhotos, refusal, removeAssets } from "./move";
 import { clearSpreads, duplicateSpreads, lockSpreads } from "./batch";
 import ContextMenu from "./ContextMenu";
 import type { Command } from "./ContextMenu";
@@ -2440,43 +2441,51 @@ export default function App() {
   }
   const spreadNumber = (id: string) =>
     String(project.spreads.findIndex((s) => s.id === id) + 1).padStart(2, "0");
-  /** Moves a photo to another spread, as one step. Says whether it did. */
-  function moveToSpread(id: string, targetId: string) {
-    const source = spreadOf(id),
+  /** Moves photos to another spread, as one step. Says whether it did. */
+  function moveToSpread(ids: string[], targetId: string) {
+    const source = spreadOf(ids[0]),
       target = project.spreads.find((s) => s.id === targetId);
     if (!source || preview || !target || target === source) return false;
-    const refused = refusal(target);
+    const refused = refusal(target, ids.length);
     if (source.locked || refused) {
+      const room = 8 - target.frames.length;
       notify(
         source.locked
           ? "This spread is locked. Unlock it to move photos."
           : refused === "locked"
             ? `Spread ${spreadNumber(targetId)} is locked. Unlock it to move photos there.`
-            : `Spread ${spreadNumber(targetId)} is full. A spread holds up to 8 photos.`,
+            : room > 0
+              ? `Spread ${spreadNumber(targetId)} has room for ${room} more photo${room > 1 ? "s" : ""}, not for ${ids.length}. Nothing was moved.`
+              : `Spread ${spreadNumber(targetId)} is full. A spread holds up to 8 photos.`,
       );
       return false;
     }
-    const moved = movePhoto(project, id, targetId, arrangement);
+    const moved = movePhotos(project, ids, targetId, arrangement);
     if (!moved) return false;
     for (const [spread, base] of moved.bases)
       layoutBases.current.set(spread, base);
     change({ ...project, spreads: moved.spreads });
-    if (selectedFrame === id) setSelectedFrame("");
+    const several = ids.length > 1;
     notify(
-      `Photo moved to spread ${spreadNumber(targetId)}.${
-        source.frames.length > 1
+      `${several ? `${ids.length} photos` : "Photo"} moved to spread ${spreadNumber(targetId)}.${
+        source.frames.length > ids.length
           ? ""
           : source.id === active?.id
             ? " This spread is empty now."
             : ` Spread ${spreadNumber(source.id)} is empty now.`
-      } One undo brings it back.`,
+      } One undo brings ${several ? "them" : "it"} back.`,
     );
     return true;
   }
+  /** The photos that are dragged; another spread has no selection. */
+  const carried = useRef<string[]>([]);
   /** Opens the spread again that a dragged photo was taken from. */
   function backToSpread(id: string) {
     const source = spreadOf(id);
-    if (source && source.id !== active?.id) navigate(source.id);
+    if (!source || source.id === active?.id) return;
+    navigate(source.id);
+    // Several photos are still selected then, to try again.
+    if (carried.current.length > 1) setSelectedFrames(carried.current);
   }
   const placedDrag = usePhotoDrag(
     (id, place, misfit) => {
@@ -2485,7 +2494,7 @@ export default function App() {
       if (
         !misfit &&
         place?.spreadId &&
-        moveToSpread(id, place.spreadId) &&
+        moveToSpread(carried.current, place.spreadId) &&
         place.spreadId === active?.id
       )
         return;
@@ -2501,14 +2510,20 @@ export default function App() {
         );
       else if (!place)
         notify(
-          "Drop a photo on another photo to swap them, or hold it beside the spread to open the next one. Double-click it to move it freely.",
+          carried.current.length > 1
+            ? "Drop the photos on another spread, or hold them beside this one to open the next."
+            : "Drop a photo on another photo to swap them, or hold it beside the spread to open the next one. Double-click it to move it freely.",
         );
     },
     (x, y, id) => {
       const target = placeAt(x, y);
       if (!target) return;
       const source = spreadOf(id);
-      const { frameId } = target.place;
+      const several = carried.current.length > 1;
+      // Several photos go on the spread; they swap with none.
+      if (several && target.place.frameId)
+        target.element = target.element.closest(".album-canvas")!;
+      const frameId = several ? undefined : target.place.frameId;
       // Beside the photos of another spread that was opened during the drag.
       const spreadId =
         target.place.spreadId ??
@@ -2518,7 +2533,7 @@ export default function App() {
       const refused =
         frameId === id ||
         spreadId === source?.id ||
-        (!!spread && !!refusal(spread));
+        (!!spread && !!refusal(spread, carried.current.length));
       const from = source?.frames.find((f) => f.id === id),
         to = frameById(frameId);
       const one = assetById(from?.assetId),
@@ -2549,33 +2564,26 @@ export default function App() {
             ?.id
         : target,
     );
-  const spreadDrag = usePhotoDrag(
-    (id, place) => {
-      const spreads =
-        place?.spreadId && movedSpreads(id, place.spreadId, place.after);
-      if (spreads) change({ ...project, spreads });
-    },
-    (x, y, id) => {
-      const gap = gapAt(x, y);
-      if (!gap) return;
-      const { spreadId, after } = gap.place;
-      return { ...gap, refused: !movedSpreads(id, spreadId, after) };
-    },
-  );
-  const cardDrag = usePhotoDrag((id, place) => {
-    const from = project.spreads.findIndex((s) => s.id === id),
-      to = project.spreads.findIndex((s) => s.id === place?.spreadId);
-    if (from < 0 || to < 0 || from === to) return;
-    const spreads = [...project.spreads];
-    spreads.splice(to, 0, ...spreads.splice(from, 1));
-    change({ ...project, spreads });
-  }, cardAt);
+  const dropSpread = (id: string, place?: DropPlace) => {
+    const spreads =
+      place?.spreadId && movedSpreads(id, place.spreadId, place.after);
+    if (spreads) change({ ...project, spreads });
+  };
+  const gapFor = (find: typeof gapAt) => (x: number, y: number, id: string) => {
+    const gap = find(x, y);
+    if (!gap) return;
+    const { spreadId, after } = gap.place;
+    return { ...gap, refused: !movedSpreads(id, spreadId, after) };
+  };
+  // The panel and the storyboard put spreads in order in the same way.
+  const spreadDrag = usePhotoDrag(dropSpread, gapFor(gapAt));
+  const cardDrag = usePhotoDrag(dropSpread, gapFor(cardGapAt));
   const takeCard = (e: PointerEvent, spread: Spread) => {
     // With these keys a press selects or asks for the menu.
     if (e.metaKey || e.ctrlKey || e.shiftKey) return;
     cardDrag.start(e, {
       id: spread.id,
-      count: 1,
+      count: spreadsWith(spread.id).length,
       content: (
         <AlbumCanvas
           project={project}
@@ -2605,6 +2613,18 @@ export default function App() {
     ) {
       e.preventDefault();
       selectAllSpreads();
+      return;
+    }
+    if (
+      e.altKey &&
+      e.shiftKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      pickedSpread.current &&
+      (e.key === "ArrowLeft" || e.key === "ArrowRight")
+    ) {
+      e.preventDefault();
+      nudgeSpreads(e.key === "ArrowLeft" ? -1 : 1);
       return;
     }
     if (e.metaKey || e.ctrlKey || e.altKey || !active) return;
@@ -4248,10 +4268,14 @@ export default function App() {
                           const asset = project.assets.find(
                             (a) => a.id === f.assetId,
                           );
+                          // A selected photo takes the others along.
+                          carried.current = selectedFrames.includes(f.id)
+                            ? selectedFrames
+                            : [f.id];
                           placedDrag.start(e, {
                             id: f.id,
                             url: asset && urls[asset.version],
-                            count: 1,
+                            count: carried.current.length,
                           });
                         }}
                         paperSize={paperFit.size}
@@ -4466,7 +4490,7 @@ export default function App() {
                             value=""
                             disabled={active.locked}
                             onChange={(e) =>
-                              moveToSpread(frame.id, e.target.value)
+                              moveToSpread([frame.id], e.target.value)
                             }
                           >
                             <option value="" disabled>

@@ -40,14 +40,35 @@ test("a storyboard card is dragged with the pointer, and still opens", async ({
   const before = await ids();
   await cards.nth(2).locator(".story-preview").hover();
   await page.mouse.down();
-  await cards.nth(0).locator(".story-preview").hover();
-  await expect(cards.nth(0)).toHaveClass(/drop-target/);
+  await cards.nth(0).hover({ position: { x: 20, y: 40 } });
+  await expect(cards.nth(0)).toHaveClass(/insert-before/);
+  await cards.nth(0).hover({ position: { x: 300, y: 40 } });
+  await expect(cards.nth(0)).toHaveClass(/insert-after/);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   expect(await ids()).toEqual(before);
 
-  await cards.nth(2).locator(".story-preview").dragTo(cards.nth(0));
+  await cards
+    .nth(2)
+    .locator(".story-preview")
+    .dragTo(cards.nth(0), {
+      targetPosition: { x: 20, y: 40 },
+    });
   const [a, b, c, ...rest] = before;
+  expect(await ids()).toEqual([c, a, b, ...rest]);
+  // Chosen cards go together, also behind the last one.
+  await cards.nth(0).locator(".story-preview").click();
+  await cards.nth(1).click({ modifiers: ["Shift"] });
+  const last = (await cards.last().boundingBox())!;
+  await cards.nth(1).locator(".story-preview").hover();
+  await page.mouse.down();
+  await page.mouse.move(last.x + last.width - 20, last.y + 50, { steps: 5 });
+  await expect(page.locator(".drag-ghost b")).toHaveText("2");
+  await page.mouse.up();
+  expect(await ids()).toEqual([b, ...rest, c, a]);
+  await expect(page.locator(".story-card.chosen")).toHaveCount(2);
+  // On its own place nothing changes, and Undo takes one step back.
+  await page.keyboard.press("ControlOrMeta+z");
   expect(await ids()).toEqual([c, a, b, ...rest]);
   // The drag itself opened nothing; a double click does.
   await expect(page.locator(".storyboard-grid")).toBeVisible();

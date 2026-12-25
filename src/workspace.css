@@ -1011,6 +1011,29 @@ select:focus-visible {
   padding: 0 12px;
 }
 .app .spread-thumb.drop-target > div,
+.app .story-card {
+  position: relative;
+}
+/* The line where a dragged card goes, in the middle of the gap. */
+.app .story-card.insert-before,
+.app .story-card.insert-after {
+  overflow: visible;
+}
+.app .story-card.insert-before::before,
+.app .story-card.insert-after::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -11px;
+  width: 3px;
+  content: "";
+  background: #9bd13a;
+  border-radius: 2px;
+}
+.app .story-card.insert-after::before {
+  right: -11px;
+  left: auto;
+}
 .app .story-card.active,
 .app .story-card.chosen {
   border-color: var(--green);

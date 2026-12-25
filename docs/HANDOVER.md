@@ -64,6 +64,14 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - Not done: the list in Help is still written by hand beside the key handler in `App.tsx`.
 - Tests: `tests/batch.test.ts`, `tests/browser/batch.spec.ts`, `delete.spec.ts`.
 
+### INT-002B Several photos and cards in one drag (done)
+
+- A selected photo that is dragged takes the other selected ones along (`carried` in `App.tsx`, `movePhotos` in `src/move.ts`): to a spread in the panel, or held beside the paper to the next one. They keep their order, crops and IDs, one undo step. Over a photo they are added to that spread; several photos never swap. If they do not all fit, nothing moves and the message says how much room there is.
+- After Escape or a drop that is refused, the first spread opens again with the photos still selected.
+- Photos of the library are as before: what fits goes on, the rest stays selected.
+- The storyboard uses the same rules as the Spreads panel (`dropSpread`, `movedSpreads`): chosen cards go together, a line shows the gap, and Option+Shift+arrows move them. A card now goes in front of or behind the one below the pointer, by its half; before, it always took that card's place.
+- Tests: `tests/move.test.ts`, `turn.spec.ts`, `drop.spec.ts`.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.

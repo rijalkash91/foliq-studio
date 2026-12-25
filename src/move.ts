@@ -3,13 +3,14 @@ import { laidOut, pinFrame, placeFrame, relayout } from "./model.ts";
 import type { Frame, Project, Spread } from "./model.ts";
 import { rankLayouts } from "./smartlayout.ts";
 import type { Arrangement } from "./smartlayout.ts";
+import { readingOrder } from "./sort.ts";
 
 /** Why a spread cannot take a photo of another one. */
 export type Refusal = "locked" | "full";
 
-export function refusal(spread: Spread): Refusal | undefined {
+export function refusal(spread: Spread, count = 1): Refusal | undefined {
   if (spread.locked) return "locked";
-  if (spread.frames.length >= 8) return "full";
+  if (spread.frames.length + count > 8) return "full";
 }
 
 /**
@@ -102,47 +103,60 @@ export function removeAssets(
 }
 
 /**
- * Moves one placed photo to another spread, where it comes last. It keeps its
- * frame ID, zoom and focus. Both spreads get the layout that suits their photos
- * best, unless they were arranged by hand; an empty spread stays. Returns nothing when the photo
- * is not there or one of the spreads does not allow it.
+ * Moves placed photos of one spread to another, where they come last in the same
+ * order. They keep their frame IDs, zoom and focus. Both spreads get the layout
+ * that suits their photos best, unless they were arranged by hand; an empty
+ * spread stays. Returns nothing when a photo is not there, a spread is locked, or
+ * they do not all fit.
  */
-export function movePhoto(
+export function movePhotos(
   project: Project,
-  frameId: string,
+  frameIds: string[],
   targetId: string,
   mode: Arrangement,
 ): { spreads: Spread[]; bases: Map<Spread, Spread> } | undefined {
   const source = project.spreads.find((s) =>
-    s.frames.some((f) => f.id === frameId),
+    s.frames.some((f) => f.id === frameIds[0]),
   );
   const target = project.spreads.find((s) => s.id === targetId);
   if (!source || !target || source === target) return;
-  if (source.locked || refusal(target)) return;
-  const frame = source.frames.find((f) => f.id === frameId)!;
-  // Below the others on the right page, so it is last in the reading order. This
-  // place is only for ranking the layouts; no spread ever shows it.
-  const last: Frame = { ...pinFrame(frame, false), x: 0.5, y: 2 };
+  const frames = readingOrder(source.frames)
+    .map((i) => source.frames[i])
+    .filter((f) => frameIds.includes(f.id));
+  if (frames.length !== new Set(frameIds).size) return;
+  if (source.locked || refusal(target, frames.length)) return;
 
-  const left = removePhoto(source, project, frameId, mode)!;
-  const asset = project.assets.find((a) => a.id === frame.assetId);
-  const filled: { spread: Spread; base?: Spread } =
-    target.custom && asset
-      ? {
-          spread: {
-            ...target,
-            frames: [
-              ...target.frames,
-              placeFrame(
-                pinFrame(frame, false),
-                freePlace(target, asset, project),
-                asset,
-                project,
-              ).frame,
-            ],
-          },
-        }
-      : design(target, [...target.frames, last], project, mode);
+  const left = keepPhotos(source, project, (f) => !frames.includes(f), mode)!;
+  let filled: { spread: Spread; base?: Spread };
+  if (
+    target.custom &&
+    frames.every((f) => project.assets.some((a) => a.id === f.assetId))
+  ) {
+    const placed = [...target.frames];
+    for (const frame of frames) {
+      const asset = project.assets.find((a) => a.id === frame.assetId)!;
+      placed.push(
+        placeFrame(
+          pinFrame(frame, false),
+          freePlace({ ...target, frames: placed }, asset, project),
+          asset,
+          project,
+        ).frame,
+      );
+    }
+    filled = { spread: { ...target, frames: placed } };
+  } else
+    filled = design(
+      target,
+      [
+        ...target.frames,
+        // Below the others on the right page, so they are last in the reading
+        // order. These places are only for ranking; no spread ever shows them.
+        ...frames.map((f, i) => ({ ...pinFrame(f, false), x: 0.5, y: 2 + i })),
+      ],
+      project,
+      mode,
+    );
   return {
     spreads: project.spreads.map((s) =>
       s === source ? left.spread : s === target ? filled.spread : s,
@@ -154,3 +168,10 @@ export function movePhoto(
     ),
   };
 }
+
+export const movePhoto = (
+  project: Project,
+  frameId: string,
+  targetId: string,
+  mode: Arrangement,
+) => movePhotos(project, [frameId], targetId, mode);
