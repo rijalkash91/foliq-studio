@@ -23,6 +23,8 @@ type Native = {
   quits: number;
   chooses: string[][];
   chosen: string[];
+  /** What was dropped on the window. */
+  dropped: { names: string[]; refused: string[] };
   links: Record<string, { filename: string; status: string }>;
   checks: number;
   /** Counted by `checks`: right before it, this photograph is changed. */
@@ -99,6 +101,7 @@ test.beforeEach(async ({ page }) => {
           quits: 0,
           chooses: [],
           chosen: [],
+          dropped: { names: [], refused: [] },
           links: {},
           checks: 0,
           changes: null,
@@ -120,10 +123,15 @@ test.beforeEach(async ({ page }) => {
       localStorage.setItem("foliq-projects-at-launch", "no");
     localStorage.setItem("foliq-workspace", "studio");
     // The window asks to close; Rust only forwards this while work is unsaved.
-    const listeners: (() => void)[] = [];
+    const listeners: { event: string; handler: (e: any) => void }[] = [];
+    scope.emit = (event: string, payload?: unknown) => {
+      for (const listener of listeners)
+        if (listener.event === event) listener.handler({ event, payload });
+    };
     scope.requestClose = () => {
       const state = JSON.parse(localStorage.getItem("native")!) as Native;
-      if (state.unsaved) listeners.forEach((listener) => listener());
+      if (state.unsaved)
+        (scope.emit as (event: string) => void)("close-requested");
       return state.unsaved;
     };
     const invoke = async (
@@ -142,7 +150,7 @@ test.beforeEach(async ({ page }) => {
         return value;
       };
       if (command === "plugin:event|listen") {
-        listeners.push(data.handler);
+        listeners.push(data);
         return listeners.length;
       }
       if (command === "plugin:event|unlisten") return;
@@ -206,6 +214,12 @@ test.beforeEach(async ({ page }) => {
       if (command === "choose_photos") {
         state.chosen = state.chooses.shift() ?? [];
         return done(state.chosen);
+      }
+      if (command === "take_dropped") {
+        const { dropped } = state;
+        state.chosen = dropped.names;
+        state.dropped = { names: [], refused: [] };
+        return done(dropped);
       }
       if (command === "link_photo" || command === "refresh_photo") {
         const filename =
@@ -390,7 +404,11 @@ test.beforeEach(async ({ page }) => {
       convertFileSrc: (id: string) => `/demo/celebration.jpg?photo=${id}`,
       transformCallback: (callback: unknown) => callback,
     };
-    scope.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+    scope.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      // IDs count from 1.
+      unregisterListener: (_: string, id: number) =>
+        (listeners[id - 1].event = ""),
+    };
   });
   await page.goto("/");
   await expect(
@@ -1579,4 +1597,81 @@ test("the start screen stays when nothing is opened", async ({ page }) => {
   await expect(
     page.getByRole("dialog", { name: "Start a new story" }),
   ).toBeVisible();
+});
+
+const emit = (page: Page, event: string, payload?: unknown) =>
+  page.evaluate(([event, payload]) => (window as any).emit(event, payload), [
+    event,
+    payload,
+  ] as const);
+
+test("photos and folders dropped from Finder are linked, in every view", async ({
+  page,
+}) => {
+  const hint = page.locator(".files-over");
+  await expect(hint).toHaveCount(0);
+  await emit(page, "files-over", true);
+  await expect(hint).toBeVisible();
+  await emit(page, "files-over", false);
+  await expect(hint).toHaveCount(0);
+
+  await setNative(page, {
+    dropped: { names: ["DSC_1.jpg", "DSC_2.jpg"], refused: ["notes.txt"] },
+  });
+  await emit(page, "files-over", true);
+  await emit(page, "files-dropped");
+  await expect(page.locator(".toast")).toContainText(
+    "2 photos imported; 1 skipped, such as notes.txt",
+  );
+  await expect(hint).toHaveCount(0);
+  await expect(tile(page, "DSC_2.jpg").locator("img")).toBeVisible();
+  await expect(page.locator(".asset-tile")).toHaveCount(10);
+
+  await page
+    .getByRole("button", { name: "Storyboard", exact: true })
+    .first()
+    .click();
+  await setNative(page, { dropped: { names: ["DSC_3.jpg"], refused: [] } });
+  await emit(page, "files-dropped");
+  await expect(page.locator(".toast")).toContainText("1 photo imported");
+  await page.getByRole("button", { name: "Editor", exact: true }).click();
+  await expect(page.locator(".asset-tile")).toHaveCount(11);
+  await save(page, "Wedding.foliq");
+  expect((await native(page)).saves).toMatchObject([{ format: "linked" }]);
+});
+
+test("dropped photos are copied into a project that contains its originals", async ({
+  page,
+}) => {
+  await openOld(page);
+  const before = await page.locator(".asset-tile").count();
+  await setNative(page, { dropped: { names: ["DSC_9.jpg"], refused: [] } });
+  await emit(page, "files-dropped");
+  await expect(page.locator(".toast")).toContainText("1 photo imported");
+  await expect(tile(page, "DSC_9.jpg").locator("img")).toBeVisible();
+  await expect(page.locator(".asset-tile")).toHaveCount(before + 1);
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(status(page)).toHaveText("Saved");
+  expect((await native(page)).saves).toMatchObject([{ format: "portable" }]);
+});
+
+test("a drop without photos, or behind an open window, changes nothing", async ({
+  page,
+}) => {
+  await setNative(page, { dropped: { names: [], refused: ["album.pdf"] } });
+  await emit(page, "files-dropped");
+  await expect(page.locator(".toast")).toContainText("album.pdf is no photo");
+  await emit(page, "files-dropped");
+  await expect(page.locator(".toast")).toContainText("no JPEG, PNG or WebP");
+
+  await menu(page, "New project");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await setNative(page, { dropped: { names: ["DSC_1.jpg"], refused: [] } });
+  await emit(page, "files-over", true);
+  await expect(page.locator(".files-over")).toHaveCount(0);
+  await emit(page, "files-dropped");
+  await expect(page.locator(".toast")).toContainText("Close this window first");
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".asset-tile")).toHaveCount(8);
+  await expect(status(page)).toHaveText("Not saved yet");
 });

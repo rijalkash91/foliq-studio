@@ -1,5 +1,6 @@
 mod close;
 mod convert;
+mod dropped;
 mod export;
 pub mod linked;
 pub mod photos;
@@ -27,6 +28,7 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(close::on_window_event)
+        .on_window_event(dropped::on_window_event)
         .invoke_handler(tauri::generate_handler![
             save::save_file,
             project::save_project,
@@ -38,6 +40,7 @@ pub fn run() {
             recent::open_recent,
             recent::forget_recent,
             photos::choose_photos,
+            dropped::take_dropped,
             photos::link_photo,
             photos::refresh_photo,
             photos::remember_photos,

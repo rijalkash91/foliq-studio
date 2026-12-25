@@ -32,7 +32,9 @@ pub struct Photos {
     /// One file is read at a time, so many thumbnails cannot fill the memory.
     reading: Mutex<()>,
     /// Files the user just chose, until each is linked by its position.
-    chosen: Mutex<Vec<PathBuf>>,
+    pub(crate) chosen: Mutex<Vec<PathBuf>>,
+    /// What was last dropped on the window, until the webview asks for it.
+    pub(crate) dropped: Mutex<Vec<PathBuf>>,
     /// Remembers the links between launches, for work that has no file yet.
     store: Option<PathBuf>,
 }
@@ -144,7 +146,7 @@ pub async fn choose_photos(
     Ok(names)
 }
 
-/// Links one of the files from `choose_photos` as `id`.
+/// Links one of the files from `choose_photos` or `take_dropped` as `id`.
 #[tauri::command]
 pub async fn link_photo(
     photos: State<'_, Photos>,
@@ -390,13 +392,13 @@ fn fingerprint(file: &mut File) -> io::Result<String> {
     Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn file_name(path: &Path) -> String {
+pub(crate) fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

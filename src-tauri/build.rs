@@ -14,6 +14,7 @@ fn main() {
                 "open_recent",
                 "forget_recent",
                 "choose_photos",
+                "take_dropped",
                 "link_photo",
                 "refresh_photo",
                 "remember_photos",

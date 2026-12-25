@@ -1,7 +1,8 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import type { Asset, PhotoStatus, Project } from "./model.ts";
 import { uid } from "./model.ts";
-import { checkPixels, readImage } from "./storage.ts";
+import { checkPixels, importImage, readImage } from "./storage.ts";
 
 /**
  * Desktop only. Linked photographs stay in the photographer's own folders. They
@@ -22,6 +23,29 @@ export const isLinked = (project: Project, photos: LinkedPhotos): boolean =>
 /** Asks for photographs and returns their file names. */
 export const choosePhotos = (multiple: boolean): Promise<string[]> =>
   invoke("choose_photos", { multiple });
+
+/** Files from Finder are held over the window, or no longer. */
+export const onFilesOver = (handler: (over: boolean) => void) =>
+  listen<boolean>("files-over", (e) => handler(e.payload));
+/** Files from Finder were dropped; `takeDropped` tells which photographs. */
+export const onFilesDropped = (handler: () => void) =>
+  listen("files-dropped", handler);
+
+/** The photographs in what was dropped, also in folders, to link by position. */
+export const takeDropped = (): Promise<{
+  names: string[];
+  /** Other files, and folders that cannot be read. */
+  refused: string[];
+}> => invoke("take_dropped");
+
+/** One of the photographs that were just chosen, as a copy instead of a link. */
+export async function copyPhoto(index: number, name: string) {
+  // A link that no project uses is forgotten with the next launch.
+  const version = uid();
+  await invoke("link_photo", { index, id: version });
+  const data = await readPhoto(version);
+  return importImage(new File([data], name, { type: data.type }));
+}
 
 /** Links one of the photographs that were just chosen. */
 export const linkPhoto = (index: number) =>

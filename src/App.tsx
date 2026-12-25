@@ -107,12 +107,16 @@ import { Projects, showsAtLaunch } from "./Projects.tsx";
 import {
   checkPhotos,
   choosePhotos,
+  copyPhoto,
   isLinked,
   linkPhoto,
+  onFilesDropped,
+  onFilesOver,
   photoUrl,
   readPhoto,
   refreshPhoto,
   rememberPhotos,
+  takeDropped,
 } from "./photos.ts";
 import type { LinkedPhotos } from "./photos.ts";
 import { onCloseRequested, quitApp, reportUnsaved } from "./close.ts";
@@ -154,7 +158,7 @@ import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
 import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
-import { gapAt, placeAt, usePhotoDrag } from "./photodrag";
+import { cardAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { movePhoto, refusal, removePhoto } from "./move";
 import { photoBeside, swapAcross, swapPhotos } from "./swap";
 import {
@@ -903,7 +907,9 @@ export default function App() {
     checking = useRef(false),
     boot = useRef(false),
     savePromise = useRef<Promise<void>>(Promise.resolve()),
-    dragSpread = useRef("");
+    /** Files from Finder are held over the window. */
+    [filesOver, setFilesOver] = useState(false),
+    dropFiles = useRef<(files?: File[]) => void>(() => {});
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
@@ -1654,6 +1660,51 @@ export default function App() {
       setOpening(false);
     }
   }
+  /** Photos or folders dropped on the window go to the library. */
+  async function importDropped(files?: File[]) {
+    setFilesOver(false);
+    if (!ready) return;
+    if (busy || opening || modal) {
+      notify(
+        busy
+          ? "Foliq is still working. Drop the photos again when it has finished."
+          : "Close this window first, then drop the photos again.",
+      );
+      return;
+    }
+    if (files) {
+      await importPhotos(
+        files.map((file) => () => importImage(file)),
+        false,
+      );
+      return;
+    }
+    setBusy("Looking for photos…");
+    setOpening(true);
+    try {
+      const { names, refused } = await takeDropped();
+      const linked = isLinked(latest.current.project, latestPhotos.current);
+      if (names.length)
+        await importPhotos(
+          names.map(
+            (name, i) => () => (linked ? linkPhoto(i) : copyPhoto(i, name)),
+          ),
+          false,
+          refused,
+        );
+      else
+        notify(
+          refused.length
+            ? `${refused[0]} is no photo that Foliq can use. Drop JPEG, PNG or WebP files, or a folder with them.`
+            : "There are no JPEG, PNG or WebP photos in that folder.",
+        );
+    } catch (error) {
+      notify(errorMessage(error));
+    } finally {
+      setBusy("");
+      setOpening(false);
+    }
+  }
   async function importFiles(files: FileList | null, replace = false) {
     if (!files?.length) return;
     const chosen = replace ? [files[0]] : Array.from(files);
@@ -1667,6 +1718,8 @@ export default function App() {
   async function importPhotos(
     jobs: (() => Promise<Imported>)[],
     replace: boolean,
+    /** Names of what was dropped along with them and is no photo. */
+    refused: string[] = [],
   ) {
     setBusy(replace ? "Refreshing original…" : "Importing photos…");
     const imported: Imported[] = [],
@@ -1748,7 +1801,7 @@ export default function App() {
         });
         setSelectedAssets(imported.map((i) => i.asset.id));
         notify(
-          `${imported.length} ${imported.length === 1 ? "photo" : "photos"} imported${failed.length ? `; ${failed.length} failed` : ""}.`,
+          `${imported.length} ${imported.length === 1 ? "photo" : "photos"} imported${failed.length ? `; ${failed.length} failed` : ""}${refused.length ? `; ${refused.length} skipped, such as ${refused[0]}` : ""}.`,
         );
       }
     }
@@ -2298,6 +2351,30 @@ export default function App() {
       return { ...gap, refused: !movedSpreads(id, spreadId, after) };
     },
   );
+  const cardDrag = usePhotoDrag((id, place) => {
+    const from = project.spreads.findIndex((s) => s.id === id),
+      to = project.spreads.findIndex((s) => s.id === place?.spreadId);
+    if (from < 0 || to < 0 || from === to) return;
+    const spreads = [...project.spreads];
+    spreads.splice(to, 0, ...spreads.splice(from, 1));
+    change({ ...project, spreads });
+  }, cardAt);
+  const takeCard = (e: PointerEvent, spread: Spread) => {
+    // On a Mac it asks for the menu.
+    if (e.ctrlKey) return;
+    cardDrag.start(e, {
+      id: spread.id,
+      count: 1,
+      content: (
+        <AlbumCanvas
+          project={project}
+          spread={spread}
+          urls={urls}
+          photos={photos}
+        />
+      ),
+    });
+  };
   /** Moves the open or chosen spreads one place, with the keyboard. */
   function nudgeSpreads(step: 1 | -1) {
     if (!active) return;
@@ -2992,17 +3069,40 @@ export default function App() {
     setPageContext(null);
   }
   useEffect(() => {
-    // Without this the app window would open a file that is dropped on it.
-    const refuse = (e: globalThis.DragEvent) => {
+    dropFiles.current = (files) => void importDropped(files);
+  });
+  useEffect(() => {
+    if (desktop) {
+      let active = true;
+      const stops: (() => void)[] = [];
+      for (const listening of [
+        onFilesOver(setFilesOver),
+        onFilesDropped(() => dropFiles.current()),
+      ])
+        listening
+          .then((stop) => (active ? stops.push(stop) : stop()))
+          .catch((error) => notify(errorMessage(error)));
+      return () => {
+        active = false;
+        for (const stop of stops) stop();
+      };
+    }
+    // Without this a browser would open a file that is dropped on the page.
+    const files = (e: globalThis.DragEvent) => {
       if (!e.dataTransfer?.types.includes("Files")) return;
       e.preventDefault();
-      e.dataTransfer.dropEffect = "none";
+      if (e.type === "dragover") setFilesOver(true);
+      if (e.type === "drop") dropFiles.current([...e.dataTransfer.files]);
     };
-    window.addEventListener("dragover", refuse);
-    window.addEventListener("drop", refuse);
+    // Out of the window, not from one part of the page to another.
+    const leave = (e: globalThis.DragEvent) =>
+      !e.relatedTarget && setFilesOver(false);
+    const events = ["dragover", "drop"] as const;
+    for (const event of events) window.addEventListener(event, files);
+    window.addEventListener("dragleave", leave);
     return () => {
-      window.removeEventListener("dragover", refuse);
-      window.removeEventListener("drop", refuse);
+      for (const event of events) window.removeEventListener(event, files);
+      window.removeEventListener("dragleave", leave);
     };
   }, []);
   useEffect(() => {
@@ -4298,25 +4398,11 @@ export default function App() {
                     showPageContext(s.id, e.clientX, e.clientY);
                   }}
                   key={s.id}
-                  draggable
-                  onDragStart={() => {
-                    dragSpread.current = s.id;
-                  }}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    const from = project.spreads.findIndex(
-                      (item) => item.id === dragSpread.current,
-                    );
-                    if (from < 0 || from === i) return;
-                    const next = [...project.spreads];
-                    const [moved] = next.splice(from, 1);
-                    next.splice(i, 0, moved);
-                    change({ ...project, spreads: next });
-                  }}
+                  data-id={s.id}
                 >
                   <button
                     className="story-preview"
+                    onPointerDown={(e) => takeCard(e, s)}
                     onClick={() => {
                       navigate(s.id);
                       setView("editor");
@@ -4329,7 +4415,13 @@ export default function App() {
                       photos={photos}
                     />
                   </button>
-                  <div className="story-card-info">
+                  <div
+                    className="story-card-info"
+                    onPointerDown={(e) => {
+                      if (!(e.target as Element).closest("button"))
+                        takeCard(e, s);
+                    }}
+                  >
                     <span className="story-number">
                       {String(i + 1).padStart(2, "0")}
                     </span>
@@ -4645,6 +4737,12 @@ export default function App() {
       {photoDrag.ghost}
       {placedDrag.ghost}
       {spreadDrag.ghost}
+      {cardDrag.ghost}
+      {filesOver && !modal && !busy && (
+        <div className="files-over" aria-hidden>
+          <span>Drop to add to your photos</span>
+        </div>
+      )}
       {pageContext && (
         <div
           className="context-backdrop"

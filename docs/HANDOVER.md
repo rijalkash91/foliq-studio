@@ -14,6 +14,16 @@ Updated: 24 December 2026
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
 
+## Drop photos and folders from Finder
+
+Asked for by the owner on 25 December. JPEG, PNG and WebP files, or folders with them, dropped anywhere on the window go to the library like photos from Import: linked, or copied when the project contains its originals. One Undo takes them out again.
+
+- `src-tauri/src/dropped.rs` keeps the paths. The webview hears `files-over` and `files-dropped` without them, asks `take_dropped` for the names, and links by position as after the dialog. Do not listen to the `tauri://drag-…` events in the webview; those carry paths.
+- Folders are searched eight deep. Hidden files, links and packages (Photos libraries, apps) are passed over; more than 5000 photos are refused. Other files that were dropped themselves are counted in the message.
+- While Foliq is busy or a dialog is open, a drop changes nothing and a message says so.
+- `dragDropEnabled` is on again, so the web view gets no drops of its own at all. The Storyboard therefore drags with the pointer now (`cardDrag`), like everything else. Do not use the drag and drop of HTML in the Mac app.
+- The same photo dropped or imported twice is there twice; Foliq does not compare yet.
+
 ## Drag a photo to the next spread
 
 Asked for by the owner on 25 December. A photo of the spread that is held beside the paper for about half a second opens the next or previous spread, in every workspace; held on, it goes to the one after that about every second. Dropped on a photo there, the two change places, also when that spread is full (`swapAcross` in `src/swap.ts`); beside the photos it is added (`movePhoto`). Each is one undo step, and the other spread stays open. Without a valid drop, or with Escape, the first spread opens again and nothing changes. Shapes that do not suit each other still need Control. `src/photodrag.tsx` holds the timing (`sideAt`, `firstTurn`, `nextTurn`). On a spread without free room between its photos, adding goes through its picture in the spread panel. Photos from the library do not turn spreads.
@@ -145,7 +155,7 @@ Paper width in Fit at 1440 × 900: Essentials 976 → 994, Studio 848 → 926, F
 - Dragging uses pointer events (`src/photodrag.tsx`), not the drag and drop of the system: the Mac web view kept every drop for files, so the earlier version worked only in a browser. Placed photos (DEV-014, DEV-015) can use the same way.
 - A drop on a frame replaces its photo. A drop beside the frames or on a spread in the spread panel adds the photo. A selected photo takes the other selected ones along, and then they are added, also over a frame.
 - **Add to spread** appears in the Photos panel while photos are selected. A spread takes up to eight; the ones that do not fit stay selected and a message says so.
-- `dragDropEnabled` is off in `tauri.conf.json`, so that the Storyboard, which still uses the drag and drop of the system, receives its drops. The owner confirmed both kinds of dragging in the Mac app. Files dropped on the window are refused in `App.tsx`; otherwise the web view could open them.
+- Files dropped on the window: see “Drop photos and folders from Finder”, which turned `dragDropEnabled` on.
 - Synthetic events in the background report no pressed button (`buttons` is 0), so do not use that to detect a release.
 
 ## W5 Move and resize photos freely

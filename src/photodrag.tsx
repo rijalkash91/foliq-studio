@@ -88,9 +88,22 @@ export function gapAt(x: number, y: number): Target | undefined {
   };
 }
 
-/** Scrolls the spread panel when the pointer is near one of its ends. */
+/** The card of the storyboard below the pointer. */
+export function cardAt(x: number, y: number): Target | null | undefined {
+  const card = document
+    .elementFromPoint(x, y)
+    ?.closest<HTMLElement>(".story-card");
+  return card && { element: card, place: { spreadId: card.dataset.id } };
+}
+
+/**
+ * Scrolls the spread panel or the storyboard when the pointer is near one of
+ * its ends.
+ */
 function scrollSpreads(x: number, y: number) {
-  const list = document.querySelector(".spread-list");
+  const list =
+    document.querySelector(".spread-list") ??
+    document.querySelector(".storyboard-grid")?.closest(".content-view");
   const box = list?.getBoundingClientRect();
   if (!list || !box?.width || !box.height) return;
   if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
