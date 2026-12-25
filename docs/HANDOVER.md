@@ -54,6 +54,16 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - `isEmptyArea` says what is empty, for the marquee and for the click that deselects. A new control that is no button belongs in its list.
 - Tests: `tests/browser/marquee.spec.ts`; the four regions were also checked in WebKit with real mouse events. A real trackpad has not been tried.
 
+### INT-002A Commands for everything selected (done)
+
+- `src/batch.ts`: duplicate (a copy right behind each spread, new IDs, same crops), lock and clear for several spreads. `keepPhotos` and `removeAssets` in `src/move.ts` do the same for photos. Each is one undo step, and locked spreads stay as they are.
+- Right-click (`src/ContextMenu.tsx`): placed photos, every spread in the panel, the storyboard and around the photos, and photos of the library. `frameCommands`, `spreadCommands`, `assetCommands` and `sideCommands` in `App.tsx` say what there is and why something is refused; the title of the item shows the reason. It works on the whole selection when that is what was clicked, and on one spread without opening it otherwise. No menu in Preview.
+- The menu, the buttons and the keys call the same functions (`removeSpreads`, `clearPhotos`, `setLocked`, `copySpreads`, `removeFrames`, `removeFromLibrary`).
+- **Clear** in the bar works on the chosen spreads, like Sort and Remove.
+- Delete in the Photos panel asks when a photo is on a spread that is not locked; unused photos go at once. This replaces what the note on Delete in the panels says.
+- Not done: the list in Help is still written by hand beside the key handler in `App.tsx`.
+- Tests: `tests/batch.test.ts`, `tests/browser/batch.spec.ts`, `delete.spec.ts`.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.

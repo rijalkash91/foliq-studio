@@ -167,6 +167,9 @@ import { swipes } from "./swipe.ts";
 import { peekGap, useSlide } from "./useSlide";
 import { cardAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import { keepPhotos, movePhoto, refusal, removeAssets } from "./move";
+import { clearSpreads, duplicateSpreads, lockSpreads } from "./batch";
+import ContextMenu from "./ContextMenu";
+import type { Command } from "./ContextMenu";
 import { Marquee, isEmptyArea, menuIsOpen } from "./marquee";
 import { beside, pick, pickFor } from "./selection";
 import type { Direction, Region } from "./selection";
@@ -188,6 +191,7 @@ const desktop = isTauri();
 type View = "editor" | "storyboard" | "preflight" | "retouch";
 type Modal =
   | "page"
+  | "remove"
   | "new"
   | "settings"
   | "layouts"
@@ -247,6 +251,7 @@ const shortcuts: [string, string][] = [
     `← →, two-finger swipe, ${mac ? "⇧ wheel" : "Shift+wheel"}`,
     "Previous or next spread",
   ],
+  ["Right-click", "What else a photo or spread offers"],
   ["↑ ↓", "Previous or next layout"],
   [
     `${mac ? "⇧" : "Shift+"}← → ↑ ↓`,
@@ -932,7 +937,15 @@ export default function App() {
   const [layoutFilter, setLayoutFilter] = useState<
     "all" | "bleed" | "favourites"
   >("all");
+  /** Photos that wait for an answer, because some are on spreads. */
+  const [removal, setRemoval] = useState<{
+    ids: string[];
+    placed: number;
+    changed: number;
+    kept: number;
+  } | null>(null);
   const [pageContext, setPageContext] = useState<{
+    assetId?: string;
     id: string;
     /** The photo below the pointer. */
     frameId?: string;
@@ -1624,7 +1637,7 @@ export default function App() {
         }
         if (inLibrary || (nowhere && region.current === "library")) {
           e.preventDefault();
-          removeFromLibrary();
+          removeShown();
           return;
         }
         if (!frame) return;
@@ -1800,14 +1813,19 @@ export default function App() {
     const pointer = (e: globalThis.PointerEvent) => {
       const target = e.target as Element;
       // These are used on what is already selected.
-      if (target.closest(".app-header,.layout-bar,.toast")) return;
+      if (
+        target.closest(
+          ".app-header,.layout-bar,.toast,.context-backdrop,.modal-backdrop",
+        )
+      )
+        return;
       region.current = target.closest(".asset-panel")
         ? "library"
         : target.closest(".filmstrip")
           ? target.closest(".text-button,.add-spread-tile")
             ? undefined
             : "spreads"
-          : target.closest(".canvas-stage")
+          : target.closest(".canvas-stage,.inspector")
             ? "canvas"
             : target.closest(".content-view")
               ? "storyboard"
@@ -2791,14 +2809,17 @@ export default function App() {
     setSelectedAssets([]);
     setView("editor");
   }
-  /** The selected photos that the panel shows, also off their spreads. */
-  function removeFromLibrary() {
+  /** The selected photos that the panel shows. */
+  function removeShown() {
     // A workspace can hide the library; never remove what cannot be seen.
     if (preview || !library.current?.getClientRects().length) return;
     const ids = filteredAssets
       .map((a) => a.id)
       .filter((id) => selectedAssets.includes(id));
-    if (!ids.length) return;
+    if (ids.length) removeFromLibrary(ids);
+  }
+  /** Takes photos out of the album; asks when some are placed on spreads. */
+  function removeFromLibrary(ids: string[], agreed = false) {
     const { bases, removed, kept, changed, ...next } = removeAssets(
       project,
       ids,
@@ -2811,6 +2832,16 @@ export default function App() {
       );
       return;
     }
+    if (changed && !agreed) {
+      setRemoval({
+        ids,
+        placed: ids.filter((id) => used.has(id)).length - kept,
+        changed,
+        kept,
+      });
+      setModal("remove");
+      return;
+    }
     for (const [spread, base] of bases) layoutBases.current.set(spread, base);
     change(next.project);
     setSelectedAssets(selectedAssets.filter((id) => !ids.includes(id)));
@@ -2821,21 +2852,56 @@ export default function App() {
       }.${kept ? ` ${photos(kept)} on locked spreads kept.` : ""} Your original files stay where they are. One undo brings everything back.`,
     );
   }
-  function removeSpreads() {
-    if (preview || !active) return;
-    if (!unlocked.length) {
-      notify("This spread is locked. Unlock it to remove it.");
+  /** The open or chosen spreads, or these. Locked ones stay. */
+  function removeSpreads(ids = active ? spreadsWith(active.id) : []) {
+    const asked = project.spreads.filter((s) => ids.includes(s.id));
+    if (preview || !asked.length) return;
+    const gone = asked.filter((s) => !s.locked);
+    if (!gone.length) {
+      notify(
+        asked.length > 1
+          ? "These spreads are locked. Unlock them to remove them."
+          : "This spread is locked. Unlock it to remove it.",
+      );
       return;
     }
     const all = project.spreads;
-    const left = all.filter((s) => !unlocked.includes(s));
-    const after = all.slice(all.indexOf(unlocked.at(-1)!) + 1);
-    const locked = chosenSpreads.filter((s) => s.locked).length;
+    const left = all.filter((s) => !gone.includes(s));
+    const after = all.slice(all.indexOf(gone.at(-1)!) + 1);
+    const locked = asked.length - gone.length;
     change({ ...project, spreads: left });
-    navigate((after.find((s) => left.includes(s)) ?? left.at(-1))?.id ?? "");
+    if (!active || gone.includes(active))
+      navigate((after.find((s) => left.includes(s)) ?? left.at(-1))?.id ?? "");
     const count = (n: number) => `${n} spread${n > 1 ? "s" : ""}`;
     notify(
-      `${count(unlocked.length)} removed${locked ? `, ${count(locked)} locked and kept` : ""}. The photos are still in the library. One undo brings everything back.`,
+      `${count(gone.length)} removed${locked ? `, ${count(locked)} locked and kept` : ""}. The photos are still in the library. One undo brings everything back.`,
+    );
+  }
+  function copySpreads(ids: string[]) {
+    const spreads = duplicateSpreads(project, ids);
+    if (spreads) change({ ...project, spreads });
+    else
+      notify(
+        `An album holds up to ${maxSpreads} spreads. Nothing was changed.`,
+      );
+  }
+  function setLocked(ids: string[], locked: boolean) {
+    const spreads = lockSpreads(project, ids, locked);
+    if (!spreads) return;
+    change({ ...project, spreads });
+    if (locked && active && ids.includes(active.id)) setSelectedFrame("");
+  }
+  /** Takes the photos off the open or chosen spreads, or off these. */
+  function clearPhotos(ids = active ? spreadsWith(active.id) : []) {
+    const spreads = !preview && clearSpreads(project, ids);
+    if (!spreads) return;
+    change({ ...project, spreads });
+    if (active && ids.includes(active.id)) setSelectedFrame("");
+    const asked = project.spreads.filter((s) => ids.includes(s.id));
+    if (asked.length < 2) return;
+    const locked = asked.filter((s) => s.locked).length;
+    notify(
+      `Photos cleared from ${asked.length - locked} spreads${locked ? `, ${locked} locked and kept` : ""}. They are still in the library. One undo brings them back.`,
     );
   }
   function autoDesign() {
@@ -3289,16 +3355,126 @@ export default function App() {
       for (const end of ends) window.removeEventListener(end, release, true);
     };
   }, [stage]);
+  const closeContext = useCallback(() => setPageContext(null), []);
   function showPageContext(id: string, x: number, y: number, frameId?: string) {
-    const i = project.spreads.findIndex((s) => s.id === id);
-    if (!frameId && i !== 0 && i !== project.spreads.length - 1) return;
+    if (preview) return;
     if (frameId && !selectedFrames.includes(frameId)) setSelectedFrame(frameId);
-    setPageContext({
-      id,
-      frameId,
-      x: Math.min(x, window.innerWidth - 235),
-      y: Math.min(y, window.innerHeight - 170),
+    setPageContext({ id, frameId, x, y });
+  }
+  function showAssetContext(id: string, x: number, y: number) {
+    if (preview) return;
+    if (!selectedAssets.includes(id)) selectAsset(id, "only");
+    setPageContext({ id: "", assetId: id, x, y });
+  }
+  const unlockFirst = "Unlock the spread first";
+  /** What a right click on a placed photo offers, for all selected ones. */
+  function frameCommands(id: string): Command[][] {
+    const several = selectedFrames.length > 1 && selectedFrames.includes(id);
+    const ids = several ? selectedFrames : [id];
+    return [
+      several
+        ? []
+        : ([1, -1] as const).map((way) => ({
+            label: way > 0 ? "Bring Forward" : "Send Backward",
+            refused:
+              (!active || !restack(active.frames, id, way)) &&
+              "No other photo overlaps it that way",
+            run: () => stackFrame(id, way),
+          })),
+      [
+        {
+          label: several ? `Remove ${ids.length} photos` : "Remove from spread",
+          keys: "⌫",
+          run: () => removeFrames(ids),
+        },
+      ],
+    ];
+  }
+  /** For one spread, or for all chosen ones when it is one of them. */
+  function spreadCommands(id: string): Command[][] {
+    const ids = spreadsWith(id);
+    const spreads = project.spreads.filter((s) => ids.includes(s.id));
+    const n = spreads.length > 1 ? ` ${spreads.length} spreads` : "";
+    const open = spreads.filter((s) => !s.locked);
+    const refused = !open.length && unlockFirst;
+    return [
+      view === "storyboard" && !n
+        ? [{ label: "Open", keys: "↩", run: () => openCard(id) }]
+        : [],
+      [
+        {
+          label: n ? `Duplicate${n}` : "Duplicate spread",
+          refused:
+            project.spreads.length + spreads.length > maxSpreads &&
+            `An album holds up to ${maxSpreads} spreads`,
+          run: () => copySpreads(ids),
+        },
+        {
+          label: open.length
+            ? n
+              ? `Lock${n}`
+              : "Lock spread"
+            : n
+              ? `Unlock${n}`
+              : "Unlock spread",
+          run: () => setLocked(ids, open.length > 0),
+        },
+      ],
+      [
+        {
+          label: n ? `Clear photos of${n}` : "Clear photos",
+          refused:
+            refused ||
+            (!open.some((s) => s.frames.length) && "There are no photos"),
+          run: () => clearPhotos(ids),
+        },
+        {
+          label: n ? `Remove${n}` : "Remove spread",
+          keys: "⌫",
+          refused,
+          run: () => removeSpreads(ids),
+        },
+      ],
+    ];
+  }
+  function assetCommands(id: string): Command[][] {
+    const ids = selectedAssets.includes(id) ? selectedAssets : [id];
+    const n = ids.length > 1 ? ` ${ids.length} photos` : "";
+    return [
+      [
+        {
+          label: n ? `Add${n} to spread` : "Add to spread",
+          refused: !active
+            ? "There is no spread yet"
+            : active.locked && unlockFirst,
+          run: () => addPhotos(ids),
+        },
+      ],
+      [
+        {
+          label: n ? `Remove${n} from album` : "Remove from album",
+          keys: "⌫",
+          run: () => removeFromLibrary(ids),
+        },
+      ],
+    ];
+  }
+  /** Only the first and the last spread can be a single page. */
+  function sideCommands(id: string): Command[] {
+    const first = project.spreads[0]?.id === id,
+      last = project.spreads.at(-1)?.id === id;
+    const spread = project.spreads.find((s) => s.id === id);
+    if (!first && !last) return [];
+    const to = (label: string, side: Spread["side"]) => ({
+      label,
+      refused: spread?.locked && unlockFirst,
+      run: () => setPageSide(id, side),
     });
+    return [
+      to("Full spread", "spread"),
+      ...(first ? [to("Opening · right page", "opening")] : []),
+      ...(last ? [to("Closing · left page", "closing")] : []),
+    ];
   }
   const turned = project.spreads.find((s) => s.id === pageChange?.id);
   function setPageSide(id: string | undefined, side: Spread["side"]) {
@@ -3347,10 +3523,6 @@ export default function App() {
       notify(
         `First photo kept. ${removed} other photo${removed > 1 ? "s" : ""} taken off this page, still in the library. Undo brings ${removed > 1 ? "them" : "it"} back.`,
       );
-  }
-  function choosePageSide(side: Spread["side"]) {
-    setPageSide(pageContext?.id, side);
-    setPageContext(null);
   }
   useEffect(() => {
     dropFiles.current = (files) => void importDropped(files);
@@ -3447,13 +3619,13 @@ export default function App() {
         <span className="dock-divider" />
         <button
           className="toolbar-text"
-          onClick={() => {
-            if (active) {
-              changeSpread({ ...active, frames: [] });
-              setSelectedFrame("");
-            }
-          }}
-          disabled={!active?.frames.length || active.locked || preview}
+          onClick={() => clearPhotos()}
+          title={
+            unlocked.length > 1
+              ? `Take the photos off ${unlocked.length} spreads`
+              : "Take all photos off this spread"
+          }
+          disabled={!sortable.length || preview}
         >
           <Eraser size={17} />
           <span>Clear</span>
@@ -3594,6 +3766,10 @@ export default function App() {
               })
             }
             data-id={a.id}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              showAssetContext(a.id, e.clientX, e.clientY);
+            }}
             aria-pressed={selectedAssets.includes(a.id)}
             className={`asset-tile ${selectedAssets.includes(a.id) ? "chosen" : ""}`}
             title={`${a.filename} · ${a.width} × ${a.height}\nDrag to a spread or a frame, or double-click to add`}
@@ -4531,7 +4707,7 @@ export default function App() {
                   <div>
                     <button
                       className="icon-button remove-spread"
-                      onClick={removeSpreads}
+                      onClick={() => removeSpreads()}
                       disabled={preview || !unlocked.length}
                       aria-label={
                         unlocked.length > 1
@@ -4740,37 +4916,15 @@ export default function App() {
                         <UnlockKeyhole size={15} />
                       ),
                       s.locked ? "Unlock spread" : "Lock spread",
-                      () =>
-                        change({
-                          ...project,
-                          spreads: project.spreads.map((item) =>
-                            item.id === s.id
-                              ? { ...s, locked: !s.locked }
-                              : item,
-                          ),
-                        }),
+                      () => setLocked([s.id], !s.locked),
                     )}
-                    {buttonIcon(<Copy size={15} />, "Duplicate spread", () => {
-                      const copy = {
-                        ...s,
-                        id: uid(),
-                        title: `${s.title} (copy)`,
-                        frames: s.frames.map((f) => ({ ...f, id: uid() })),
-                      };
-                      const next = [...project.spreads];
-                      next.splice(i + 1, 0, copy);
-                      change({ ...project, spreads: next });
-                    })}
+                    {buttonIcon(<Copy size={15} />, "Duplicate spread", () =>
+                      copySpreads([s.id]),
+                    )}
                     {buttonIcon(
                       <Trash2 size={15} />,
                       "Delete spread",
-                      () =>
-                        change({
-                          ...project,
-                          spreads: project.spreads.filter(
-                            (item) => item.id !== s.id,
-                          ),
-                        }),
+                      () => removeSpreads([s.id]),
                       s.locked,
                     )}
                   </div>
@@ -5053,76 +5207,28 @@ export default function App() {
         onSelect={selectMarquee}
       />
       {pageContext && (
-        <div
-          className="context-backdrop"
-          onClick={() => setPageContext(null)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") setPageContext(null);
-          }}
-        >
-          <div
-            role="menu"
-            aria-label={pageContext.frameId ? "Photo" : "Page type"}
-            className="page-context"
-            style={{ left: pageContext.x, top: pageContext.y }}
-          >
-            {pageContext.frameId &&
-              (
-                [
-                  ["Bring Forward", 1],
-                  ["Send Backward", -1],
-                ] as const
-              ).map(([label, way]) => (
-                <button
-                  key={label}
-                  role="menuitem"
-                  autoFocus={way === 1}
-                  disabled={
-                    !active ||
-                    !restack(active.frames, pageContext.frameId!, way)
-                  }
-                  onClick={() => {
-                    stackFrame(pageContext.frameId!, way);
-                    setPageContext(null);
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            {(project.spreads[0]?.id === pageContext.id ||
-              project.spreads.at(-1)?.id === pageContext.id) && (
-              <button
-                autoFocus={!pageContext.frameId}
-                role="menuitem"
-                disabled={
-                  preview ||
-                  project.spreads.find((s) => s.id === pageContext.id)?.locked
-                }
-                onClick={() => choosePageSide("spread")}
-              >
-                Full spread
-              </button>
-            )}
-            {project.spreads[0]?.id === pageContext.id && (
-              <button
-                role="menuitem"
-                disabled={preview || project.spreads[0].locked}
-                onClick={() => choosePageSide("opening")}
-              >
-                Opening · right page
-              </button>
-            )}
-            {project.spreads.at(-1)?.id === pageContext.id && (
-              <button
-                role="menuitem"
-                disabled={preview || project.spreads.at(-1)!.locked}
-                onClick={() => choosePageSide("closing")}
-              >
-                Closing · left page
-              </button>
-            )}
-          </div>
-        </div>
+        <ContextMenu
+          {...pageContext}
+          key={`${pageContext.x},${pageContext.y}`}
+          label={
+            pageContext.assetId
+              ? "Photo of the library"
+              : pageContext.frameId
+                ? "Photo"
+                : "Spread"
+          }
+          groups={
+            pageContext.assetId
+              ? assetCommands(pageContext.assetId)
+              : [
+                  ...(pageContext.frameId
+                    ? frameCommands(pageContext.frameId)
+                    : spreadCommands(pageContext.id)),
+                  sideCommands(pageContext.id),
+                ]
+          }
+          onClose={closeContext}
+        />
       )}
       {modal && (
         <ModalShell
@@ -5145,9 +5251,11 @@ export default function App() {
                           ? "Convert to linked photos"
                           : modal === "page"
                             ? `${pageChange?.side === "closing" ? "A closing" : "An opening"} page holds one photo`
-                            : modal === "projects"
-                              ? "Foliq Studio"
-                              : "Made for the stories that matter."
+                            : modal === "remove"
+                              ? "Remove photos that are in use?"
+                              : modal === "projects"
+                                ? "Foliq Studio"
+                                : "Made for the stories that matter."
           }
           subtitle={
             modal === "layouts"
@@ -5574,6 +5682,37 @@ export default function App() {
                   }}
                 >
                   <Save size={16} /> Save
+                </button>
+              </div>
+            </>
+          )}
+          {modal === "remove" && removal && (
+            <>
+              <p>
+                {removal.ids.length > 1
+                  ? `${removal.placed} of these ${removal.ids.length} photos ${removal.placed > 1 ? "are" : "is"}`
+                  : "This photo is"}{" "}
+                on {removal.changed} spread{removal.changed > 1 ? "s" : ""}, and
+                will be taken off there too.
+                {removal.kept > 0 &&
+                  ` ${removal.kept} on locked spreads will stay.`}{" "}
+                Your original files stay where they are.
+              </p>
+              <div className="modal-actions">
+                <button className="button" onClick={closeModal}>
+                  Cancel
+                </button>
+                <button
+                  className="button primary"
+                  onClick={() => {
+                    setModal(null);
+                    removeFromLibrary(removal.ids, true);
+                  }}
+                >
+                  Remove{" "}
+                  {removal.ids.length - removal.kept > 1
+                    ? `${removal.ids.length - removal.kept} photos`
+                    : "photo"}
                 </button>
               </div>
             </>

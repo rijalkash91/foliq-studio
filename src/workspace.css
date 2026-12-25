@@ -1624,6 +1624,23 @@ select:focus-visible {
   position: absolute;
   width: 225px;
 }
+.page-context:focus {
+  outline: 0;
+}
+.page-context button {
+  padding-block: 8px;
+}
+.page-context kbd {
+  margin-left: auto;
+  color: var(--muted);
+  font: inherit;
+}
+.page-context hr {
+  height: 1px;
+  margin: 5px 10px;
+  background: var(--border);
+  border: 0;
+}
 .page-context button:disabled {
   opacity: 0.45;
 }

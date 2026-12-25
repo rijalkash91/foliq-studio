@@ -36,7 +36,19 @@ for (const [name, key] of [
     // The Mac app puts the focus on no control at all.
     if (key === "Backspace") await blur(page);
     const all = await page.locator(".spread-thumb .photo-frame").count();
-    await page.keyboard.press(key);
+    // These are on spreads, so it asks first. Cancel and Escape change nothing.
+    for (const answer of ["Cancel", "Escape", "Remove 2 photos"]) {
+      await page.keyboard.press(key);
+      const dialog = page.getByRole("dialog");
+      await expect(dialog).toContainText(
+        /2 of these 2 photos are on \d spreads/,
+      );
+      await expect(tiles(page)).toHaveCount(8);
+      if (answer === "Escape") await page.keyboard.press("Escape");
+      else await dialog.getByRole("button", { name: answer }).click();
+      await expect(dialog).toHaveCount(0);
+      if (key === "Backspace") await blur(page);
+    }
     await expect(tiles(page)).toHaveCount(6);
     await expect(toast(page)).toContainText("2 photos removed from the album");
     await expect(toast(page)).toContainText("original files stay");
@@ -91,6 +103,7 @@ test("Delete keeps hidden photos, and what is locked", async ({ page }) => {
   await search.fill("0002");
   await tiles(page).first().focus();
   await page.keyboard.press("Delete");
+  await page.getByRole("button", { name: "Remove photo" }).click();
   await search.fill("");
   await expect(tiles(page)).toHaveCount(7);
   await expect(tiles(page).nth(0)).toHaveClass(/chosen/);
