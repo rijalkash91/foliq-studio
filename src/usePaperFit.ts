@@ -4,6 +4,7 @@ import { useCallback, useLayoutEffect, useState } from "react";
 export function usePaperFit(aspectRatio: number) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  const [room, setRoom] = useState(size);
   const ref = useCallback(
     (node: HTMLDivElement | null) => setElement(node),
     [],
@@ -24,6 +25,11 @@ export function usePaperFit(aspectRatio: number) {
           parseFloat(style.paddingTop) -
           parseFloat(style.paddingBottom),
       );
+      setRoom((previous) =>
+        previous.width === freeWidth && previous.height === freeHeight
+          ? previous
+          : { width: freeWidth, height: freeHeight },
+      );
       const width = Math.min(freeWidth, freeHeight * aspectRatio);
       const height = width / aspectRatio;
       setSize((previous) =>
@@ -38,5 +44,5 @@ export function usePaperFit(aspectRatio: number) {
     observer.observe(element);
     return () => observer.disconnect();
   }, [element, aspectRatio]);
-  return { ref, size, element };
+  return { ref, size, room, element };
 }

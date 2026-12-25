@@ -163,7 +163,8 @@ import {
 import type { Edges, Lines } from "./arrange.ts";
 import { moveItems } from "./order.ts";
 import { usePanels } from "./panels";
-import { swipes } from "./swipe.ts";
+import { useCanvasZoom } from "./useCanvasZoom";
+import type { Zoom } from "./zoom";
 import { peekGap, useSlide } from "./useSlide";
 import { cardGapAt, gapAt, placeAt, usePhotoDrag } from "./photodrag";
 import type { DropPlace } from "./photodrag";
@@ -252,6 +253,10 @@ const shortcuts: [string, string][] = [
   [
     `← →, two-finger swipe, ${mac ? "⇧ wheel" : "Shift+wheel"}`,
     "Previous or next spread",
+  ],
+  [
+    `Pinch, ${mac ? "⌘ wheel" : "Ctrl+wheel"}`,
+    "Zoom the spread; then two fingers or Space and drag move it",
   ],
   ["Right-click", "What else a photo or spread offers"],
   ["↑ ↓", "Previous or next layout"],
@@ -398,6 +403,7 @@ function AlbumCanvas({
   onTransform,
   onArrange,
   paperSize,
+  zoom,
 }: {
   project: Project;
   spread: Spread;
@@ -419,7 +425,9 @@ function AlbumCanvas({
   onTransform?: (id: string) => void;
   /** A frame got another place or size by hand. */
   onArrange?: (id: string, rect: Rect) => void;
+  /** The size at Fit. */
   paperSize?: { width: number; height: number };
+  zoom?: Zoom;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   /** Ends a crop or a move that is under way. */
@@ -563,7 +571,13 @@ function AlbumCanvas({
         aspectRatio: `${project.pageWidth * 2}/${project.pageHeight}`,
         background: spread.background,
         ...(paperSize
-          ? { width: paperSize.width, height: paperSize.height }
+          ? {
+              width: paperSize.width * (zoom?.scale ?? 1),
+              height: paperSize.height * (zoom?.scale ?? 1),
+            }
+          : {}),
+        ...(zoom && zoom.scale > 1
+          ? { translate: `${zoom.x}px ${zoom.y}px` }
           : {}),
       }}
       aria-label={spread.title}
@@ -3304,39 +3318,15 @@ export default function App() {
     if (next) navigate(next.id);
   }
   const [stage, setStage] = useState<HTMLDivElement | null>(null);
-  const swipe = useRef<(delta: number) => void>(moveSpread);
-  swipe.current = moveSpread;
-  useEffect(() => {
-    if (!stage) return;
-    const step = swipes();
-    // The wheel event does not always tell which buttons are pressed.
-    let held = false;
-    const press = () => (held = true),
-      release = () => (held = false);
-    const wheel = (e: globalThis.WheelEvent) => {
-      // With Control it is a pinch.
-      if (e.ctrlKey) return;
-      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY))
-        // Otherwise a browser may go back a page.
-        e.preventDefault();
-      // Not while something is dragged.
-      if (held) return;
-      const delta = step(e);
-      if (delta) swipe.current(delta);
-    };
-    stage.addEventListener("wheel", wheel, { passive: false });
-    stage.addEventListener("pointerdown", press, true);
-    // Of the window only: capturing would also catch each control that blurs.
-    window.addEventListener("blur", release);
-    const ends = ["pointerup", "pointercancel"];
-    for (const end of ends) window.addEventListener(end, release, true);
-    return () => {
-      stage.removeEventListener("wheel", wheel);
-      stage.removeEventListener("pointerdown", press, true);
-      window.removeEventListener("blur", release);
-      for (const end of ends) window.removeEventListener(end, release, true);
-    };
-  }, [stage]);
+  const canvas = useCanvasZoom(
+    stage,
+    paperFit,
+    active?.id ?? "",
+    mac,
+    workspace === "focus",
+    moveSpread,
+  );
+  const zoomed = canvas.zoom.scale > 1;
   const closeContext = useCallback(() => setPageContext(null), []);
   function showPageContext(id: string, x: number, y: number, frameId?: string) {
     if (preview) return;
@@ -4153,7 +4143,15 @@ export default function App() {
                         <ChevronDown size={12} />
                       </button>
                       <span className="stage-divider" />
-                      <span className="fit-label">Fit</span>
+                      <button
+                        className={`fit-label ${zoomed ? "zoomed" : ""}`}
+                        disabled={!zoomed}
+                        title={zoomed ? "Show the whole spread" : undefined}
+                        onClick={canvas.toFit}
+                      >
+                        {zoomed && `${Math.round(canvas.zoom.scale * 100)}% · `}
+                        Fit
+                      </button>
                       <button
                         className={`guide-toggle ${guides && !preview ? "active" : ""}`}
                         onClick={() => setGuides(!guides)}
@@ -4188,7 +4186,7 @@ export default function App() {
                     </div>
                   </div>
                   <div
-                    className="canvas-wrap"
+                    className={`canvas-wrap ${zoomed ? "zoomed" : ""} ${canvas.hand && `hand-${canvas.hand}`}`}
                     ref={paperFit.ref}
                     onContextMenu={(e) => {
                       if (active) {
@@ -4241,6 +4239,7 @@ export default function App() {
                           });
                         }}
                         paperSize={paperFit.size}
+                        zoom={canvas.zoom}
                       />
                     ) : (
                       <div className="first-spread">
@@ -4259,6 +4258,7 @@ export default function App() {
                     )}
                     {!!paperFit.size.width &&
                       !preview &&
+                      !zoomed &&
                       workspace !== "focus" &&
                       ([-1, 1] as const).map((side) => {
                         const s = project.spreads[activeIndex + side];

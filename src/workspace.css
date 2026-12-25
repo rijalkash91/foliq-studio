@@ -478,10 +478,29 @@ select:focus-visible {
   height: 18px;
   background: var(--border);
 }
-.fit-label {
+.app .fit-label {
+  padding: 4px 0;
   font-size: 12px;
   font-weight: 650;
   color: var(--text);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.app .fit-label:disabled {
+  opacity: 1;
+  cursor: default;
+}
+/* Zoomed, the middle of the paper is told from the middle of its room. */
+.app .canvas-stage .canvas-wrap.zoomed {
+  align-items: center;
+}
+.app .canvas-wrap.hand-ready,
+.app .canvas-wrap.hand-ready * {
+  cursor: grab !important;
+}
+.app .canvas-wrap.hand-holds,
+.app .canvas-wrap.hand-holds * {
+  cursor: grabbing !important;
 }
 .stage-preview {
   display: flex;
@@ -2040,7 +2059,7 @@ select:focus-visible {
     gap: 0;
   }
   .app .stage-tools .guide-toggle,
-  .app .stage-tools .fit-label,
+  .app .stage-tools .fit-label:not(.zoomed),
   .app .stage-divider {
     display: none;
   }

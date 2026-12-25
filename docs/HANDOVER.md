@@ -78,6 +78,18 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - `change` in `App.tsx` takes a kind. Changes of the same kind less than 0.8 seconds apart are one undo step: the zoom slider, the name and color of a spread, and a held Option+Shift+arrow. Before, one pull of the slider filled the whole history of 50 steps.
 - Tests: `tests/browser/gesture.spec.ts`, `tests/model.test.ts`.
 
+### INT-003B Zoom and move the canvas (done)
+
+- `src/zoom.ts` has the arithmetic, `src/useCanvasZoom.ts` the wheel, pinch and Space of the canvas. It took over the swipe between spreads from `App.tsx`; `swipes` is unchanged.
+- As agreed with the owner: a pinch, or Command with the wheel (Ctrl on Windows), zooms at the pointer, up to 6 times Fit. Zoomed, two fingers or Space and drag move the spread; at Fit two fingers turn it as before. A click on **Fit** in the bar returns; zoomed it reads for example "182% · Fit". Nothing else of the app zooms.
+- The zoom is no part of the album: not saved, no undo step, and every spread opens at Fit. The percentage is of Fit, not of the print size.
+- The paper is really drawn larger, not scaled, so frames, crops, handles and the marquee work as at Fit and lines stay thin. `settle` keeps it in its room. Focus has the paper at the top, hence `top`.
+- Zoomed, a photo held at the side turns no spread; it can still go to one in the panel. The neighbours at the sides are hidden. The arrow keys and buttons turn spreads as always.
+- Space alone still selects the photo with the focus.
+- Safari and the Mac app tell a pinch with `gesture` events, Chromium with Ctrl and the wheel; both are handled.
+- Not done: a button for the real print size (row 38 names it; the owner's answer had none), and the keys for zoom (row 39, P1).
+- Tests: `tests/zoom.test.ts`, `tests/browser/zoom.spec.ts`. In WebKit with real wheel, mouse and key events: Command with the wheel, moving, Space and drag, Fit, and the swipe after it. The pinch was only tried with made-up events: **a real trackpad has to be tried by hand**, and so does the glide after a swipe.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.

@@ -1,12 +1,10 @@
-import type { PointerEvent } from "react";
-
 /**
  * Follows a pressed pointer until it is let go. Escape, a lost pointer and
  * another window end it without `done`; `end` comes in every case. Returns what
  * stops it from outside.
  */
 export function follow(
-  press: PointerEvent<Element>,
+  press: { currentTarget: Element; pointerId: number },
   on: {
     move: (e: globalThis.PointerEvent) => void;
     done: (e: globalThis.PointerEvent) => void;

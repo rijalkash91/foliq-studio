@@ -57,6 +57,8 @@ function sideAt(x: number, y: number): -1 | 0 | 1 {
   const wrap = document.querySelector(".canvas-stage .canvas-wrap");
   const paper = wrap?.querySelector<HTMLElement>(".active-paper");
   if (!stage || !wrap || !paper || y < stage.top || y > stage.bottom) return 0;
+  // A zoomed spread has no room beside it.
+  if (wrap.classList.contains("zoomed")) return 0;
   // Beyond the window counts when nothing lies between it and the canvas.
   if (x < stage.left && stage.left > 1) return 0;
   if (x > stage.right && stage.right < window.innerWidth - 1) return 0;
