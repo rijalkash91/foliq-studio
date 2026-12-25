@@ -87,7 +87,8 @@ test("all required viewport/theme/workspace combinations keep paper, dock and ex
           d = (await page.getByTestId("layout-dock").boundingBox())!,
           e = (await page.locator(".header-export").boundingBox())!;
         expect(Math.abs(p.width / p.height - 2)).toBeLessThan(0.02);
-        expect(d.y).toBeGreaterThanOrEqual(p.y + p.height);
+        // The bar lies over the lower edge of the paper at most.
+        expect(p.y + p.height - d.y).toBeLessThanOrEqual(d.height + 18);
         expect(
           Math.abs(d.x + d.width / 2 - p.x - p.width / 2),
         ).toBeLessThanOrEqual(8);
@@ -399,13 +400,17 @@ test("light and dark text and enabled control tokens meet the specified contrast
           .map((animation) => animation.finished),
       );
     });
+    // The layout bar is faint until it is used.
+    await page.locator(".layout-bar").hover({ position: { x: 5, y: 26 } });
+    await expect(page.locator(".layout-bar")).toHaveCSS("opacity", "1");
     const values = await page.evaluate(() => {
       const rgb = (value: string) =>
         value
+          .replace("color(srgb", "")
           .match(/[\d.]+/g)!
           .slice(0, 3)
           .map(Number)
-          .map((n) => n / 255);
+          .map((n) => (value.startsWith("color(") ? n : n / 255));
       const lum = (color: string) =>
         rgb(color).reduce(
           (sum, c, i) =>

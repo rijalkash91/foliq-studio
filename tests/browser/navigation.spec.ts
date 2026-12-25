@@ -58,7 +58,7 @@ test("layouts, auto design and preview work from the editor toolbars in every wo
     const preview = page.getByRole("button", { name: "Preview", exact: true });
     await preview.click();
     await expect(preview).toHaveAttribute("aria-pressed", "true");
-    await expect(auto).toBeDisabled();
+    await expect(auto).toBeHidden();
     await expect(page.locator(".interactive")).toHaveCount(0);
     await preview.click();
     await expect(page.locator(".interactive")).toHaveCount(1);

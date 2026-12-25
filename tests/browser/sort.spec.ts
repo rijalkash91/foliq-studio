@@ -133,7 +133,7 @@ test("the Sort menu follows the keyboard and is off where it cannot sort", async
   await expect(toast(page)).toContainText("No capture times were found");
 
   await page.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(button).toBeDisabled();
+  await expect(button).toBeHidden();
   await page.keyboard.press("Escape");
   await page
     .getByRole("button", { name: "Open inspector", exact: true })

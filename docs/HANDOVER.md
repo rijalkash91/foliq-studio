@@ -90,6 +90,14 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - Not done: a button for the real print size (row 38 names it; the owner's answer had none), and the keys for zoom (row 39, P1).
 - Tests: `tests/zoom.test.ts`, `tests/browser/zoom.spec.ts`. In WebKit with real wheel, mouse and key events: Command with the wheel, moving, Space and drag, Fit, and the swipe after it. The pinch was only tried with made-up events: **a real trackpad has to be tried by hand**, and so does the glide after a swipe.
 
+## The layout bar floats over the canvas
+
+Asked for by the owner on 26 December, in the way of iOS: a glass capsule at the bottom of the canvas (`.dock-row`, `.layout-bar` in `workspace.css`; no script). It is faint (45%) until the pointer or the keyboard is on it or its Sort menu is open, and fades a moment after. The canvas got its old row, so spreads are larger; where the height decides their size, the bar lies over their lower edge.
+
+- During a drag, a marquee, free transform and Space it lets the pointer through, so everything below it can be reached. Otherwise it takes the pointer.
+- Hidden in Preview, where nothing in it works. Always solid without a pointer that hovers, or when the system asks for less transparency.
+- Test: `tests/browser/dock.spec.ts`.
+
 ## Panels fit their contents
 
 Asked for by the owner on 25 December. The pictures in the row along the bottom take their size from the height of the panel (`cqh` in `src/workspace.css`), those at the left from its width, so nothing is cut off and nothing slides across. Lists that are longer than their panel still scroll, by trackpad or mouse wheel, without a visible bar.
