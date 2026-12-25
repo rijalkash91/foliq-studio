@@ -266,8 +266,14 @@ export function usePhotoDrag(
           click.stopPropagation();
           click.preventDefault();
         };
+        const heed = () => {
+          window.removeEventListener("click", ignore, true);
+          window.removeEventListener("pointerdown", heed, true);
+        };
         window.addEventListener("click", ignore, true);
-        setTimeout(() => window.removeEventListener("click", ignore, true));
+        setTimeout(heed);
+        // The timer can be late, and the next press is another click.
+        window.addEventListener("pointerdown", heed, true);
       }
       end();
       if (dropped) drop.current(photo.id, place?.place, place?.misfit);

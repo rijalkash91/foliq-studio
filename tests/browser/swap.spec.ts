@@ -398,3 +398,26 @@ test("the spread panel scrolls while a photo is held at its end", async ({
   await page.mouse.up();
   await expect(last.locator(".photo-frame")).toHaveCount(1);
 });
+
+test("a click right after a drag still selects, also when the app is busy", async ({
+  page,
+}) => {
+  // A busy window runs its timers late, but not the clicks.
+  await page.evaluate(() => {
+    const later = window.setTimeout.bind(window);
+    (window as any).setTimeout = (run: () => void, ms = 0) =>
+      later(run, ms || 1500);
+  });
+  const n = await open(page);
+  const [a] = (await stored(page)).spreads[n].frames;
+  await take(page, a.id);
+  await page.mouse.move(...(await centre(page, ".app-header")), { steps: 4 });
+  await page.mouse.up();
+  await expect(page.locator(".drag-ghost")).toHaveCount(0);
+  await expect(page.locator(".selected")).toHaveCount(0);
+  await take(page, a.id);
+  await page.mouse.up();
+  await expect(page.locator(frame(a.id))).toHaveClass(/selected/, {
+    timeout: 1000,
+  });
+});
