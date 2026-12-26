@@ -67,10 +67,8 @@ for (const workspace of ["Essentials", "Studio"])
       1,
     );
     const dock = await box(page.getByTestId("layout-dock"));
-    // The bar lies over its lower edge at most.
-    expect(paper2.y + paper2.height - dock.y).toBeLessThanOrEqual(
-      dock.height + 14,
-    );
+    expect(paper2.y + paper2.height).toBeLessThanOrEqual(dock.y);
+    expect(dock.y + dock.height).toBeLessThanOrEqual((await box(bottom)).y + 1);
 
     // Not so far that the spread has no room, also in a smaller window.
     await drag(page, handles.nth(0), 1200, 0);

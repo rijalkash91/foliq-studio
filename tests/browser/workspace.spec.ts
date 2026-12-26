@@ -87,8 +87,7 @@ test("all required viewport/theme/workspace combinations keep paper, dock and ex
           d = (await page.getByTestId("layout-dock").boundingBox())!,
           e = (await page.locator(".header-export").boundingBox())!;
         expect(Math.abs(p.width / p.height - 2)).toBeLessThan(0.02);
-        // The bar lies over the lower edge of the paper at most.
-        expect(p.y + p.height - d.y).toBeLessThanOrEqual(d.height + 18);
+        expect(d.y).toBeGreaterThanOrEqual(p.y + p.height);
         expect(
           Math.abs(d.x + d.width / 2 - p.x - p.width / 2),
         ).toBeLessThanOrEqual(8);
@@ -400,17 +399,13 @@ test("light and dark text and enabled control tokens meet the specified contrast
           .map((animation) => animation.finished),
       );
     });
-    // The layout bar is faint until it is used.
-    await page.locator(".layout-bar").hover({ position: { x: 5, y: 26 } });
-    await expect(page.locator(".layout-bar")).toHaveCSS("opacity", "1");
     const values = await page.evaluate(() => {
       const rgb = (value: string) =>
         value
-          .replace("color(srgb", "")
           .match(/[\d.]+/g)!
           .slice(0, 3)
           .map(Number)
-          .map((n) => (value.startsWith("color(") ? n : n / 255));
+          .map((n) => n / 255);
       const lum = (color: string) =>
         rgb(color).reduce(
           (sum, c, i) =>
@@ -436,6 +431,10 @@ test("light and dark text and enabled control tokens meet the specified contrast
           style(".layout-stepper button").color,
           style(".layout-bar").backgroundColor,
         ),
+        clear: contrast(
+          style(".clear-photos").color,
+          style(".layout-bar").backgroundColor,
+        ),
         navigation: contrast(
           style(".header-modes button:not(.active)").color,
           style(".header-modes").backgroundColor,
@@ -449,6 +448,7 @@ test("light and dark text and enabled control tokens meet the specified contrast
     expect(values.title).toBeGreaterThanOrEqual(4.5);
     expect(values.secondary).toBeGreaterThanOrEqual(4.5);
     expect(values.dock).toBeGreaterThanOrEqual(4.5);
+    expect(values.clear).toBeGreaterThanOrEqual(4.5);
     expect(values.navigation).toBeGreaterThanOrEqual(4.5);
     expect(values.control).toBeGreaterThanOrEqual(3);
   }

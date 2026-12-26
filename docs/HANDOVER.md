@@ -90,13 +90,18 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - Not done: a button for the real print size (row 38 names it; the owner's answer had none), and the keys for zoom (row 39, P1).
 - Tests: `tests/zoom.test.ts`, `tests/browser/zoom.spec.ts`. In WebKit with real wheel, mouse and key events: Command with the wheel, moving, Space and drag, Fit, and the swipe after it. The pinch was only tried with made-up events: **a real trackpad has to be tried by hand**, and so does the glide after a swipe.
 
-## The layout bar floats over the canvas
+## UI-TOOLBAR-01 A fixed layout bar below the canvas
 
-Asked for by the owner on 26 December, in the way of iOS: a glass capsule at the bottom of the canvas (`.dock-row`, `.layout-bar` in `workspace.css`; no script). It is faint (45%) until the pointer or the keyboard is on it or its Sort menu is open, and fades a moment after. The canvas got its old row, so spreads are larger; where the height decides their size, the bar lies over their lower edge.
+Asked for by the owner on 26 December (Toolbar UX Refinement). It replaces the glass capsule of `236b641`. **Built and tested; waits for the owner's approval of the look. UI-TOOLBAR-02 (a bar for a selection) is not started and needs that approval first.**
 
-- During a drag, a marquee, free transform and Space it lets the pointer through, so everything below it can be reached. Otherwise it takes the pointer.
-- Hidden in Preview, where nothing in it works. Always solid without a pointer that hovers, or when the system asks for less transparency.
-- Test: `tests/browser/dock.spec.ts`.
+- `.dock-row` is the last grid row of `.canvas-stage`: 42 pixels, as wide as the canvas, one line above it, no blur, shadow or fading. The canvas is what is left, and `usePaperFit` measures that as before. In Focus the dots are above the bar.
+- The row is a container, so its controls follow its own width, not the window: tighter below 660 pixels, Clear and Sort as icons below 580, all but Layout as icons below 470. The names stay for screen readers and tooltips. Clear is in the quieter text colour.
+- Handlers, shortcuts, disabled states and `data-testid="layout-dock"` are the same. Preview hides the row and gives its room to the canvas.
+- During a drag, a marquee and Space it takes no pointer. In `src/photodrag.tsx`, a photo held over the bar no longer turns the spread. In free transform it can be used again, since it covers nothing.
+- The handles that resize the panels lie over the edges of the bar (`z-index` of `.panel-handle`).
+- The price: where the height decides, the spread at Fit is smaller than with the floating bar: Essentials 976 to 918 wide at 1280 x 800 and 1456 to 1372 at 1920 x 1080, Studio 1348 to 1296 and Focus 1760 to 1696 at 1920. At 1440 x 900 and 1600 x 1000 nothing changes.
+- Tests: `tests/browser/dock.spec.ts` (no overlap at five window sizes, steady while used, no accidental command, Preview); `workspace`, `panels`, `deselect` and `check-fit.js` follow the new place. All 197 browser and 120 unit tests pass, `deselect` after its press was moved off the edge of the panel. In WebKit with real mouse events: layout steps, Sort menu, a photo dropped on the bar, resizing the tray, Preview.
+- **Not tried in the installed app, nor by hand with a mouse and trackpad.** Screenshots before and after (all workspaces, both themes, four sizes) are outside the repository, in `outputs/bar-layout-26-dis/`.
 
 ## Panels fit their contents
 

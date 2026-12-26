@@ -3539,7 +3539,7 @@ export default function App() {
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [active?.id, workspace]);
   const layoutDock = (
-    <div className="dock-row">
+    <div className="dock-row" hidden={preview}>
       <div
         className="layout-bar"
         data-testid="layout-dock"
@@ -3590,7 +3590,7 @@ export default function App() {
         </button>
         <span className="dock-divider" />
         <button
-          className="toolbar-text"
+          className="toolbar-text clear-photos"
           onClick={() => clearPhotos()}
           title={
             unlocked.length > 1
@@ -4321,7 +4321,6 @@ export default function App() {
                       </button>
                     </>
                   )}
-                  {layoutDock}
                   {workspace === "focus" && (
                     <div className="focus-pagination" aria-label="Spreads">
                       {project.spreads.map((s, i) => (
@@ -4337,6 +4336,7 @@ export default function App() {
                       ))}
                     </div>
                   )}
+                  {layoutDock}
                 </div>
               </div>
               <aside

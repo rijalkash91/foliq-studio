@@ -90,7 +90,8 @@ test("controls, menus and drags keep the selection", async ({ page }) => {
   await expect(page.locator(".inspector")).toBeVisible();
   for (const selector of [".layout-bar", ".inspector .panel-title"]) {
     const box = (await page.locator(selector).boundingBox())!;
-    await page.mouse.click(box.x + 3, box.y + box.height / 2);
+    // Not on the edge that resizes the panel beside it.
+    await page.mouse.click(box.x + 12, box.y + box.height / 2);
   }
   await page.mouse.move(wrap.x + 4, wrap.y + 4);
   await page.mouse.down();

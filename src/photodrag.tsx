@@ -56,15 +56,17 @@ function sideAt(x: number, y: number): -1 | 0 | 1 {
     ?.getBoundingClientRect();
   const wrap = document.querySelector(".canvas-stage .canvas-wrap");
   const paper = wrap?.querySelector<HTMLElement>(".active-paper");
-  if (!stage || !wrap || !paper || y < stage.top || y > stage.bottom) return 0;
+  if (!stage || !wrap || !paper || y < stage.top) return 0;
   // A zoomed spread has no room beside it.
   if (wrap.classList.contains("zoomed")) return 0;
   // Beyond the window counts when nothing lies between it and the canvas.
   if (x < stage.left && stage.left > 1) return 0;
   if (x > stage.right && stage.right < window.innerWidth - 1) return 0;
+  // The layout bar and what is below it are not beside the paper.
+  const box = wrap.getBoundingClientRect();
+  if (y > box.bottom) return 0;
   // Where the paper comes to rest, also while a spread still slides in.
-  const box = wrap.getBoundingClientRect(),
-    middle = box.left + box.width / 2,
+  const middle = box.left + box.width / 2,
     half = paper.offsetWidth / 2;
   // Some room at the ends also when the paper is as wide as the canvas.
   const edge = 24;
