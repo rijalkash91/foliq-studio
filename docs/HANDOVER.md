@@ -92,7 +92,7 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 
 ## UI-TOOLBAR-01 A fixed layout bar below the canvas
 
-Asked for by the owner on 26 December (Toolbar UX Refinement). It replaces the glass capsule of `236b641`. **Built and tested; waits for the owner's approval of the look. UI-TOOLBAR-02 (a bar for a selection) is not started and needs that approval first.**
+Asked for by the owner on 26 December (Toolbar UX Refinement). It replaces the glass capsule of `236b641`. **Done: the owner approved the look and confirmed on 26 December that everything works in the installed test app. UI-TOOLBAR-02 (a bar for a selection) is not started; the owner decides whether it comes before the beta.**
 
 - `.dock-row` is the last grid row of `.canvas-stage`: 42 pixels, as wide as the canvas, one line above it, no blur, shadow or fading. The canvas is what is left, and `usePaperFit` measures that as before. In Focus the dots are above the bar.
 - The row is a container, so its controls follow its own width, not the window: tighter below 660 pixels, Clear and Sort as icons below 580, all but Layout as icons below 470. The names stay for screen readers and tooltips. Clear is in the quieter text colour.
@@ -101,7 +101,7 @@ Asked for by the owner on 26 December (Toolbar UX Refinement). It replaces the g
 - The handles that resize the panels lie over the edges of the bar (`z-index` of `.panel-handle`).
 - The price: where the height decides, the spread at Fit is smaller than with the floating bar: Essentials 976 to 918 wide at 1280 x 800 and 1456 to 1372 at 1920 x 1080, Studio 1348 to 1296 and Focus 1760 to 1696 at 1920. At 1440 x 900 and 1600 x 1000 nothing changes.
 - Tests: `tests/browser/dock.spec.ts` (no overlap at five window sizes, steady while used, no accidental command, Preview); `workspace`, `panels`, `deselect` and `check-fit.js` follow the new place. All 197 browser and 120 unit tests pass, `deselect` after its press was moved off the edge of the panel. In WebKit with real mouse events: layout steps, Sort menu, a photo dropped on the bar, resizing the tray, Preview.
-- **Not tried in the installed app, nor by hand with a mouse and trackpad.** Screenshots before and after (all workspaces, both themes, four sizes) are outside the repository, in `outputs/bar-layout-26-dis/`.
+- Screenshots before and after (all workspaces, both themes, four sizes) are outside the repository, in `outputs/bar-layout-26-dis/`.
 
 ## Panels fit their contents
 
