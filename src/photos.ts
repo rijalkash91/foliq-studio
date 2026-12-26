@@ -13,6 +13,14 @@ export type LinkedPhotos = Record<string, PhotoStatus>;
 export const photoUrl = (version: string): string =>
   convertFileSrc(version, "foliq-photo");
 
+/** How large a photo is shown; print and export always use the original. */
+export type PhotoSize = "small" | "medium" | "original";
+/** Many originals at once would fill the memory of the computer. */
+export const sizedUrl = (url: string, size: PhotoSize): string =>
+  size !== "original" && /^(foliq-photo:|https?:\/\/foliq-photo\.)/.test(url)
+    ? `${url}?${size}`
+    : url;
+
 /**
  * Linked, unless the project already contains originals of its own. Those come
  * from older files and have no known place on disk.

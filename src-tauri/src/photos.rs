@@ -9,11 +9,14 @@ use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet, VecDeque},
     fs::{self, File},
     io::{self, Read, Seek},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex, MutexGuard, PoisonError,
+    },
     time::UNIX_EPOCH,
 };
 use tauri::{
@@ -25,12 +28,44 @@ use tauri_plugin_dialog::DialogExt;
 pub const SCHEME: &str = "foliq-photo";
 /// Matches the import limit in `src/storage.ts`.
 const SIZE_LIMIT: u64 = 100 * 1024 * 1024;
+/// Photographs that are made smaller at the same time.
+const REDUCING: usize = 3;
+/// Bytes of small copies that are kept, a few thousand thumbnails.
+const SMALL_LIMIT: usize = 96 * 1024 * 1024;
+
+/// Small copies that were made before, the oldest first. Never on disk.
+#[derive(Default)]
+struct Small {
+    copies: HashMap<(String, u32), Vec<u8>>,
+    order: VecDeque<(String, u32)>,
+    bytes: usize,
+}
+impl Small {
+    fn keep(&mut self, key: (String, u32), data: Vec<u8>) {
+        self.bytes += data.len();
+        if let Some(old) = self.copies.insert(key.clone(), data) {
+            self.bytes -= old.len();
+        } else {
+            self.order.push_back(key);
+        }
+        while self.bytes > SMALL_LIMIT {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.bytes -= self.copies.remove(&oldest).map_or(0, |data| data.len());
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Photos {
     links: Mutex<HashMap<String, Link>>,
     /// One file is read at a time, so many thumbnails cannot fill the memory.
     reading: Mutex<()>,
+    small: Mutex<Small>,
+    /// The next of `REDUCING` places.
+    reducing: [Mutex<()>; REDUCING],
+    turn: AtomicUsize,
     /// Files the user just chose, until each is linked by its position.
     pub(crate) chosen: Mutex<Vec<PathBuf>>,
     /// What was last dropped on the window, until the webview asks for it.
@@ -343,6 +378,29 @@ impl Photos {
         }
         Ok((data, found.kind))
     }
+
+    /// Like `read`, but a JPEG has at most `longest` pixels along its longer
+    /// side. Only for thumbnails. The photograph on disk is checked every time,
+    /// so one that changed is refused here too.
+    fn read_small(&self, id: &str, longest: u32) -> Result<(Vec<u8>, &'static str), PhotoError> {
+        self.find(id)?;
+        let key = (id.to_owned(), longest);
+        if let Some(data) = lock(&self.small).copies.get(&key) {
+            return Ok((data.clone(), "image/jpeg"));
+        }
+        let place = self.turn.fetch_add(1, Ordering::Relaxed) % REDUCING;
+        let _turn = lock(&self.reducing[place]);
+        let (data, kind) = self.read(id)?;
+        if kind != "image/jpeg" {
+            return Ok((data, kind));
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(small) = crate::reduce::reduce(&data, longest) {
+            lock(&self.small).keep(key, small.clone());
+            return Ok((small, kind));
+        }
+        Ok((data, kind))
+    }
 }
 
 impl Link {
@@ -432,7 +490,8 @@ fn open(path: &Path) -> Result<Found, PhotoError> {
     })
 }
 
-/// Answers `foliq-photo://localhost/<id>`. Needs `Photos` as managed state.
+/// Answers `foliq-photo://localhost/<id>`, with `?small` or `?medium` for a
+/// thumbnail. Needs `Photos` as managed state.
 pub fn respond<R: Runtime>(
     context: UriSchemeContext<'_, R>,
     request: Request<Vec<u8>>,
@@ -448,7 +507,11 @@ fn answer(photos: &Photos, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let id = request.uri().path().trim_start_matches('/');
     let id = percent_decode_str(id).decode_utf8_lossy();
     let result = if request.method() == Method::GET {
-        photos.read(&id)
+        match request.uri().query() {
+            Some("small") => photos.read_small(&id, 640),
+            Some("medium") => photos.read_small(&id, 1400),
+            _ => photos.read(&id),
+        }
     } else {
         Err(PhotoError::Unsupported)
     };
@@ -514,6 +577,74 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), JPEG);
         assert_eq!(names(&folder), ["Aisyah é.jpg"]);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Width and height as the first frame header of a JPEG states them.
+    #[cfg(target_os = "macos")]
+    fn pixels(jpeg: &[u8]) -> (usize, usize) {
+        let number = |at: usize| usize::from(jpeg[at]) << 8 | usize::from(jpeg[at + 1]);
+        let mut at = 2;
+        while !matches!(jpeg[at + 1], 0xc0..=0xc2) {
+            at += 2 + number(at + 2);
+        }
+        (number(at + 7), number(at + 5))
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn thumbnails_are_small_and_upright_and_the_photograph_stays_as_it_is() {
+        let folder = folder("photo-small");
+        let path = folder.join("a.jpg");
+        let photo = include_bytes!("../../public/demo/the-table.jpg");
+        // The same photograph, said to lie on its side.
+        let exif = b"\xff\xe1\x00\x22Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        let turned = [&photo[..2], exif, &photo[2..]].concat();
+        let photos = Photos::default();
+        fs::write(&path, photo).unwrap();
+        photos.link("v1", &path).unwrap();
+        let (width, height) = pixels(photo);
+        assert_ne!(width, height);
+        for (query, longest) in [("small", 640), ("medium", 1400)] {
+            // Also from the copy that was kept.
+            for _ in 0..2 {
+                let response = get(&photos, &format!("v1?{query}"));
+                assert_eq!(response.status(), StatusCode::OK);
+                let (w, h) = pixels(response.body());
+                assert_eq!(w.max(h), longest);
+                assert!((w as f64 / h as f64 - width as f64 / height as f64).abs() < 0.01);
+            }
+        }
+        assert_eq!(get(&photos, "v1").body(), photo);
+        assert_eq!(photos.read("v1").unwrap().0, photo);
+
+        fs::write(&path, &turned).unwrap();
+        // Not even a copy that was made before.
+        let response = get(&photos, "v1?small");
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        assert!(response.body().is_empty());
+        photos.link("v2", &path).unwrap();
+        let (w, h) = pixels(get(&photos, "v2?small").body());
+        assert_eq!(w > h, height > width);
+        assert_eq!(fs::read(&path).unwrap(), turned);
+
+        // What macOS cannot make smaller is shown as it is.
+        fs::write(&path, JPEG).unwrap();
+        photos.link("v3", &path).unwrap();
+        assert_eq!(get(&photos, "v3?small").body(), JPEG);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn small_copies_make_room_for_newer_ones() {
+        let mut small = Small::default();
+        let key = |n: usize| (n.to_string(), 640);
+        for n in 0..5 {
+            small.keep(key(n), vec![0; SMALL_LIMIT / 4]);
+        }
+        small.keep(key(4), vec![0; 10]);
+        assert!(!small.copies.contains_key(&key(0)) && small.copies.contains_key(&key(1)));
+        assert_eq!(small.bytes, SMALL_LIMIT / 4 * 3 + 10);
+        assert_eq!(small.order.len(), 4);
     }
 
     #[test]

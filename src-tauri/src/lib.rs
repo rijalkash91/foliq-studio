@@ -6,6 +6,8 @@ pub mod linked;
 pub mod photos;
 mod project;
 mod recent;
+#[cfg(target_os = "macos")]
+mod reduce;
 mod save;
 
 use tauri::Manager;

@@ -120,12 +120,13 @@ import {
   onFilesDropped,
   onFilesOver,
   photoUrl,
+  sizedUrl,
   readPhoto,
   refreshPhoto,
   rememberPhotos,
   takeDropped,
 } from "./photos.ts";
-import type { LinkedPhotos } from "./photos.ts";
+import type { LinkedPhotos, PhotoSize } from "./photos.ts";
 import { onCloseRequested, quitApp, reportUnsaved } from "./close.ts";
 import { convertProject } from "./convert.ts";
 import {
@@ -320,7 +321,7 @@ function Photo({
   return url ? (
     <img
       className={className}
-      src={url}
+      src={sizedUrl(url, "small")}
       alt={alt}
       loading="lazy"
       // The tile around it is dragged, not the picture itself.
@@ -338,16 +339,18 @@ function CropImage({
   frame,
   url,
   status,
+  size,
 }: {
   asset: Asset;
   frame: Frame;
   url: string | undefined;
   status: PhotoStatus | undefined;
+  size: PhotoSize;
 }) {
   const c = frame.crop;
   return url ? (
     <img
-      src={url}
+      src={sizedUrl(url, size)}
       alt={asset.filename}
       draggable={false}
       style={{
@@ -404,6 +407,7 @@ function AlbumCanvas({
   onArrange,
   paperSize,
   zoom,
+  size = paperSize ? "original" : "small",
 }: {
   project: Project;
   spread: Spread;
@@ -428,6 +432,7 @@ function AlbumCanvas({
   /** The size at Fit. */
   paperSize?: { width: number; height: number };
   zoom?: Zoom;
+  size?: PhotoSize;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   /** Ends a crop or a move that is under way. */
@@ -642,6 +647,7 @@ function AlbumCanvas({
                 frame={current}
                 url={urls[a.version]}
                 status={photos[a.version]}
+                size={size}
               />
             ) : (
               <div className="missing-image">Missing asset</div>
@@ -4291,6 +4297,8 @@ export default function App() {
                                 spread={s}
                                 urls={urls}
                                 photos={photos}
+                                // It is the next one to be opened.
+                                size="original"
                               />
                             </button>
                           )
@@ -4876,6 +4884,7 @@ export default function App() {
                       spread={s}
                       urls={urls}
                       photos={photos}
+                      size="medium"
                     />
                   </button>
                   <div

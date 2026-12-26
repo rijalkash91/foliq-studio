@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { PointerEvent, ReactNode } from "react";
+import { sizedUrl } from "./photos.ts";
 
 /** Where a photo is dropped: a spread, and a frame when it is over one. */
 export type DropPlace = {
@@ -347,7 +348,7 @@ export function usePhotoDrag(
         style={{ left: ghost.x, top: ghost.y }}
       >
         {ghost.content}
-        {ghost.url && <img src={ghost.url} alt="" />}
+        {ghost.url && <img src={sizedUrl(ghost.url, "small")} alt="" />}
         {ghost.count > 1 && <b>{ghost.count}</b>}
         {ghost.misfit && <small>Hold Control to place anyway</small>}
       </div>

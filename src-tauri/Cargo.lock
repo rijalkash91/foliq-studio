@@ -756,6 +756,7 @@ name = "foliq-studio"
 version = "0.1.0"
 dependencies = [
  "objc2",
+ "objc2-foundation",
  "percent-encoding",
  "serde",
  "serde_json",

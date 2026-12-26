@@ -1,6 +1,6 @@
 # Development handover
 
-Updated: 25 December 2026
+Updated: 26 December 2026
 
 ## State
 
@@ -8,7 +8,7 @@ Updated: 25 December 2026
 - Done: V0.2.3 native save dialog and replace confirmation, V0.3.1a–c project file (Save, Save as, ⌘S, status), the desktop navigation refinement, and V0.3.1d project switching below.
 - V0.3.1 is complete as a slice. V0.3.2 linked originals and V0.3.3 (close protection, autosave to the project file, crash and full-disk tests) are complete too, and so is V0.3.4 recent projects with the start screen. Tasks now follow the IDs of master context V2.2; DEV-001, the first slice of DEV-002, DEV-003, DEV-004 and DEV-005 are done. DEV-006 is done, and Auto design uses it. The owner chooses the next task.
 - V0.2 packaging and full offline validation are still open.
-- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 and BETA-002 are done in the code; next is BETA-003, when the owner says so.
+- The work now follows the closed beta brief V2.3. BETA-000 is recorded below except for the pointer check of W3 to W5; BETA-001 and BETA-002 are done in the code; BETA-003 is measured and waits for the owner to judge the speed. Next is BETA-004, when the owner says so.
 
 ## Interaction spec, P0 (INT-000 audit)
 
@@ -89,6 +89,38 @@ Decided by the owner on 25 December: a click in the Photos panel selects one pho
 - Safari and the Mac app tell a pinch with `gesture` events, Chromium with Ctrl and the wheel; both are handled.
 - Not done: a button for the real print size (row 38 names it; the owner's answer had none), and the keys for zoom (row 39, P1).
 - Tests: `tests/zoom.test.ts`, `tests/browser/zoom.spec.ts`. In WebKit with real wheel, mouse and key events: Command with the wheel, moving, Space and drag, Fit, and the swipe after it. The pinch was only tried with made-up events: **a real trackpad has to be tried by hand**, and so does the glide after a swipe.
+
+## BETA-003 Real album of 400 photographs (measured; the owner has still to judge the speed)
+
+**Setup.** MacBook, Apple M2, 8 GB, macOS 26.6.2, internal SSD, window 1440 x 838 at 2x, other large apps open and about 2 GB of swap in use before the start. 400 real wedding JPEGs (copies on the same disk, 1.4 GB): 351 of 4512 x 3008 and 49 of 2944 x 1968 pixels, some portrait by their EXIF orientation, 32 names that occur twice. Auto design placed 120 of them on 40 spreads of 12 x 12 inch pages, with an opening and a closing page. A release build of this app with a temporary script pressed the real interface with synthetic events; that script is not in the repository. Memory is the footprint of the app and its WebKit processes, sampled about every second.
+
+**What blocked.** Every thumbnail decoded its original at full size. The app reached 6.1 GB on this Mac of 8 GB (5.7 GB in a trial run) and swap grew by about 2 GB.
+
+**The fix.** `foliq-photo:` addresses take `?small` (640 pixels) or `?medium` (1400, storyboard). macOS decodes the JPEG at that size (`src-tauri/src/reduce.rs`); the copies stay in memory, at most 96 MB, never on disk. The file is checked every time, so a missing or changed photograph is still refused. `sizedUrl` in `src/photos.ts` is used only where a picture is drawn. The open spread, the spreads beside it, print and proof use the original address.
+
+| One run each, median (slowest)              | Before       | After        |
+| ------------------------------------------- | ------------ | ------------ |
+| Peak memory                                 | 6064 MB      | 2340 MB      |
+| Memory after scrolling the library          | 1833 MB      | 410 MB       |
+| Import of 400 photographs                   | 3.8 s        | 3.8 s        |
+| Auto design, 120 photographs on 40 spreads  | 0.26 s       | 0.23 s       |
+| Next spread until its photographs are sharp | 307 (379) ms | 164 (201) ms |
+| Another layout                              | 34 (125) ms  | 34 (145) ms  |
+| Undo, one step                              | 34 (980) ms  | 33 (254) ms  |
+| Storyboard opens                            | 232 ms       | 67 ms        |
+| Back from the storyboard to the editor      | 2020 ms      | 260 ms       |
+| Save                                        | 68 ms        | 71 ms        |
+| Export for Print, 40 pages                  | 14.2 s       | 11.7 s       |
+| Export for Proof, 40 pages with ZIP         | not timed    | 6.5 s        |
+
+- Drags include the scripted movement of the pointer, about 0.3 to 0.7 s, so only their worst frames say something: swap 19 ms, move to another spread 69 ms, library to spread 72 ms, order of spreads 83 ms, free transform 24 ms, pan 24 ms, zoom 71 ms. Turning a spread still has a frame of about 90 ms (up to 146 ms).
+- Autosave came 2.1 s after an edit. 38 undo and 38 redo steps gave the same album. A locked spread offered no photograph to edit. After quitting and opening again all 40 spreads were the same.
+- Print: 40 of 40 pages, 7200 x 3600 (first and last 3600 x 3600), 300 PPI, sRGB. 38 pages are the same bytes before and after the fix; on the other two a photograph was resized only in the second run, because that step failed in the first.
+- No crash, no crash report. The photographer's own folder (2829 files) was only read; its contents, sizes and dates were compared before and after.
+
+**Limits.** Memory still grows while spreads are turned, because the originals of the open spread are decoded; WebKit gives it back on its own time. Photographs in PNG or WebP and those that macOS cannot reduce are still shown at full size in thumbnails. The files that share a name also have the same contents, so this album does not prove that they are kept apart; Rust tests do. JPEGs of 24 megapixels or more, albums over 40 spreads, an external drive and a real trackpad or mouse are not measured.
+
+- Tests: `tests/photos.test.ts`; in `photos.rs` that thumbnails are small and upright, that a changed file is refused although a copy was kept, that the original is served as it is, and that the copies stay below their limit.
 
 ## UI-TOOLBAR-01 A fixed layout bar below the canvas
 
@@ -200,7 +232,7 @@ No failing test was found. What still stands between this and a beta:
 
 1. **Check before export (BETA-001).** Done since, see above.
 2. **Print export (BETA-002).** Done since, see above; no test print yet.
-3. **Large albums (BETA-003).** Not measured. Originals are shown at full size.
+3. **Large albums (BETA-003).** Measured with 400 photographs and 40 spreads, see that section. Larger albums, larger files and an external drive are not measured.
 4. **Offline and drive tests in the app (BETA-004).** An external drive, permissions and a whole offline session are not done.
 5. **Installer (BETA-005).** Bundling is off, the version is 0.1.0, the signature is ad hoc and this Mac has no signing identity. Notarization needs an Apple Developer membership. The app states macOS 10.13 as its minimum, which nobody tested and Apple Silicon does not run.
 
@@ -468,6 +500,6 @@ How d works:
 ## Known limits
 
 - Portable projects are saved only with ⌘S. Portable projects and backups have a 500 MB limit.
-- Originals are shown at full size without proxies. Opening an album whose photographs have new dates reads every one of them once.
+- The open spread and the ones beside it show the originals; all smaller pictures are small copies since BETA-003. Opening an album whose photographs have new dates reads every one of them once.
 - Force Quit, a crash or a power cut cannot ask; the recovery copy is at most about 600 ms behind.
 - Not tested in the app: external drive removal, large albums. Disk full is tested in Rust on a small disk image.
